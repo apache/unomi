@@ -78,12 +78,21 @@ public class UnomiEventPublisher implements EventListenerService {
     }
 
     public Publisher<CDPEventInterface> createPublisher() {
-        return createPublisher(null);
+        return createPublisher(null, null);
     }
 
     public Publisher<CDPEventInterface> createPublisher(Condition filterCondition) {
+        return createPublisher(filterCondition, null);
+    }
 
-        EventPublisherListener listener = new EventPublisherListener(filterCondition);
+    /**
+     * @param subscriberTenantId tenant captured when the subscription was opened. Delivery runs later
+     *                           on the producer thread, so this value is what limits which events are emitted.
+     *                           A missing tenant delivers nothing.
+     */
+    public Publisher<CDPEventInterface> createPublisher(Condition filterCondition, String subscriberTenantId) {
+
+        EventPublisherListener listener = new EventPublisherListener(filterCondition, subscriberTenantId);
 
         return Observable
                 .create((ObservableEmitter<CDPEventInterface> emitter) -> {
@@ -106,6 +115,9 @@ public class UnomiEventPublisher implements EventListenerService {
         }
 
         listeners.forEach((listener) -> {
+            if (!listener.acceptsTenant(event.getTenantId())) {
+                return;
+            }
             if (listener.getCondition() == null || persistenceService.testMatch(listener.getCondition(), event)) {
                 listener.getEmitter().onNext(eventRegister.getEvent(event));
             }
@@ -128,8 +140,15 @@ public class UnomiEventPublisher implements EventListenerService {
 
         private Condition condition;
 
-        EventPublisherListener(Condition condition) {
+        private final String subscriberTenantId;
+
+        EventPublisherListener(Condition condition, String subscriberTenantId) {
             this.condition = condition;
+            this.subscriberTenantId = subscriberTenantId;
+        }
+
+        boolean acceptsTenant(String eventTenantId) {
+            return subscriberTenantId != null && subscriberTenantId.equals(eventTenantId);
         }
 
         public void setEmitter(ObservableEmitter<CDPEventInterface> emitter) {

@@ -42,18 +42,38 @@ public class EventListenerSubscriptionFetcher extends BaseDataFetcher<Publisher<
     @Override
     public Publisher<CDPEventInterface> get(DataFetchingEnvironment environment) throws Exception {
         Map<String, Object> filterAsMap = environment.getArgument("filter");
+        final String subscriberTenantId = currentSubscriberTenantId(environment);
 
         final Publisher<CDPEventInterface> publisher;
         if (filterAsMap == null) {
-            publisher = eventPublisher.createPublisher();
+            publisher = eventPublisher.createPublisher(null, subscriberTenantId);
         } else {
             final CDPEventFilterInput filterInput = CDPEventFilterInput.fromMap(filterAsMap);
             final Condition filterCondition = EventConditionFactory.get(environment).eventFilterInputCondition(filterInput, filterAsMap);
 
-            publisher = eventPublisher.createPublisher(filterCondition);
+            publisher = eventPublisher.createPublisher(filterCondition, subscriberTenantId);
         }
 
         return bindToSubscriberIdentity(publisher, environment);
+    }
+
+    /**
+     * Tenant of the subscription, read while this thread still carries the subscriber's execution
+     * context. Later delivery runs on the producer thread, so the publisher must receive the value now.
+     * Returns null when the tenant cannot be determined, and the publisher then emits nothing.
+     */
+    private String currentSubscriberTenantId(final DataFetchingEnvironment environment) {
+        final Object context = environment.getContext();
+        if (!(context instanceof ServiceManager)) {
+            return null;
+        }
+        final ExecutionContextManager executionContextManager =
+                ((ServiceManager) context).getService(ExecutionContextManager.class);
+        if (executionContextManager == null) {
+            return null;
+        }
+        final ExecutionContext executionContext = executionContextManager.getCurrentContext();
+        return executionContext != null ? executionContext.getTenantId() : null;
     }
 
     /**
