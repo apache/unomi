@@ -53,6 +53,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
@@ -64,12 +65,12 @@ import static org.mockito.Mockito.when;
  * tenant the subscription was opened with.
  *
  * <p>The subscription receives that tenant's persistent events. It does not receive another
- * tenant's events, an event that has no tenant, or any event when the subscription itself was
- * opened with no tenant. A caller-supplied filter does not widen this. A filter can still
- * reject an event for the subscription's own tenant. Cancelling the subscription stops delivery.
+ * tenant's events or an event that has no tenant. A subscription with no tenant is refused.
+ * A caller-supplied filter does not widen this. A filter can still reject an event for the
+ * subscription's own tenant. Cancelling the subscription stops delivery.
  */
 @ExtendWith(MockitoExtension.class)
-class EventSubscriptionTenantIsolationTest {
+class EventSubscriptionTenantScopeTest {
 
     private static final String TENANT_A = "tenant-a";
     private static final String TENANT_B = "tenant-b";
@@ -105,7 +106,7 @@ class EventSubscriptionTenantIsolationTest {
         lenient().when(securityService.getCurrentSubject()).thenReturn(new Subject());
         lenient().when(definitionsService.getConditionType(anyString())).thenReturn(new ConditionType());
         lenient().when(environment.getGraphQLSchema()).thenReturn(filterSchema());
-        // A matching filter must not be enough to receive another tenant's event.
+        // The filter matches every event, so only the tenant decides what is delivered.
         lenient().when(persistenceService.testMatch(any(), any())).thenReturn(true);
         lenient().when(environment.getArgument("filter")).thenReturn(null);
     }
@@ -142,7 +143,7 @@ class EventSubscriptionTenantIsolationTest {
     }
 
     @Test
-    void matchingFilterDoesNotAdmitAnotherTenant() throws Exception {
+    void filterDoesNotChangeTenantScope() throws Exception {
         Subscription subscription = open(TENANT_A, Collections.singletonMap("id_equals", "event-1"));
 
         deliver(event(TENANT_A, "profile-a"));
@@ -193,11 +194,19 @@ class EventSubscriptionTenantIsolationTest {
     }
 
     @Test
-    void subscriptionOpenedWithNoTenantReceivesNothing() throws Exception {
-        Subscription subscription = open(null, null);
+    void subscriptionOpenedWithNoTenantIsRefused() {
+        assertThrows(IllegalStateException.class, () -> open(null, null));
+    }
+
+    @Test
+    void publisherCreatedWithNoTenantEmitsNothing() {
+        Subscription subscription = new Subscription();
+        subscription.disposable = Flowable.fromPublisher(eventPublisher.createPublisher(null, null))
+                .subscribe(subscription.received::add);
 
         deliver(event(TENANT_A, "profile-a"));
         deliver(event(TENANT_B, "profile-b"));
+        deliver(event(null, "profile-without-tenant"));
 
         assertEquals(List.of(), delivered(subscription));
     }
@@ -282,7 +291,14 @@ class EventSubscriptionTenantIsolationTest {
 
         @Override
         public void executeAsTenant(String tenantId, Runnable operation) {
-            throw new UnsupportedOperationException();
+            // As the real one: put back exactly what the thread had, including nothing.
+            final ExecutionContext previous = current;
+            current = createContext(tenantId);
+            try {
+                operation.run();
+            } finally {
+                current = previous;
+            }
         }
 
         @Override

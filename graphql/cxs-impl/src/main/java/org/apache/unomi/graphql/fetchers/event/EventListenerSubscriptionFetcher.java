@@ -39,10 +39,19 @@ public class EventListenerSubscriptionFetcher extends BaseDataFetcher<Publisher<
         this.eventPublisher = eventPublisher;
     }
 
+    /**
+     * Opens a subscription bound to the tenant of the execution context that is current when it is
+     * opened. Whoever opens it, it receives the events of that tenant only. A subscription with no
+     * tenant is refused.
+     */
     @Override
     public Publisher<CDPEventInterface> get(DataFetchingEnvironment environment) throws Exception {
         Map<String, Object> filterAsMap = environment.getArgument("filter");
         final String subscriberTenantId = currentSubscriberTenantId(environment);
+        if (subscriberTenantId == null) {
+            // Refuse the subscription: one opened with no tenant would look healthy and never emit.
+            throw new IllegalStateException("Cannot open an event subscription: no tenant is bound to this request");
+        }
 
         final Publisher<CDPEventInterface> publisher;
         if (filterAsMap == null) {
@@ -60,7 +69,7 @@ public class EventListenerSubscriptionFetcher extends BaseDataFetcher<Publisher<
     /**
      * Tenant of the subscription, read while this thread still carries the subscriber's execution
      * context. Later delivery runs on the producer thread, so the publisher must receive the value now.
-     * Returns null when the tenant cannot be determined, and the publisher then emits nothing.
+     * Returns null when the tenant cannot be determined, and the subscription is then refused.
      */
     private String currentSubscriberTenantId(final DataFetchingEnvironment environment) {
         final Object context = environment.getContext();

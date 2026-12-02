@@ -68,11 +68,16 @@ public class GraphQLMessage {
             }
             final JsonNode payloadNode = node.path("payload");
             if (!payloadNode.isMissingNode()) {
-                Map<String, Object> payload = GraphQLObjectMapper.getInstance().convertValue(payloadNode, Map.class);
-                payload.forEach(builder::field);
+                // Only an object carries fields. Anything else leaves the message without a payload,
+                // so its id and type are still acted on.
+                if (payloadNode.isObject()) {
+                    Map<String, Object> payload = GraphQLObjectMapper.getInstance().convertValue(payloadNode, Map.class);
+                    payload.forEach(builder::field);
+                }
             }
             return builder.build();
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
+            // Not a message this protocol knows, whatever its shape: there is nothing to act on.
             return null;
         }
     }

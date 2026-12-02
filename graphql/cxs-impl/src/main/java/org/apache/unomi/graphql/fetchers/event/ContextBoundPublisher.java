@@ -22,6 +22,8 @@ import org.apache.unomi.api.services.ExecutionContextManager;
 import org.reactivestreams.Publisher;
 import org.reactivestreams.Subscriber;
 import org.reactivestreams.Subscription;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.security.auth.Subject;
 
@@ -36,10 +38,13 @@ import javax.security.auth.Subject;
  * <p>
  * Wrapping the <em>source</em> publisher is what makes this work: the framework maps source events to
  * responses downstream of this point, so binding here covers the selection-set execution and every
- * fetcher it reaches. The binding is cleared in a {@code finally} on each delivery, so no identity is
- * left behind on a pooled producer thread.
+ * fetcher it reaches. That producer thread is in the middle of its own work for whoever sent the event,
+ * so each delivery ends, in a {@code finally}, by giving the thread back the identity it had before:
+ * the subscriber's identity is not left behind on it, and the sender's is not lost.
  */
 public class ContextBoundPublisher<T> implements Publisher<T> {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(ContextBoundPublisher.class);
 
     private final Publisher<T> delegate;
     private final Subject subject;
@@ -68,64 +73,89 @@ public class ContextBoundPublisher<T> implements Publisher<T> {
 
         private final Subscriber<? super T> delegateSubscriber;
 
+        private volatile Subscription subscription;
+
         private ContextBoundSubscriber(final Subscriber<? super T> delegateSubscriber) {
             this.delegateSubscriber = delegateSubscriber;
         }
 
         @Override
         public void onSubscribe(final Subscription subscription) {
+            this.subscription = subscription;
             delegateSubscriber.onSubscribe(subscription);
         }
 
         @Override
         public void onNext(final T item) {
-            bind();
             try {
-                delegateSubscriber.onNext(item);
-            } finally {
-                clear();
+                asSubscriber(() -> delegateSubscriber.onNext(item));
+            } catch (RuntimeException e) {
+                endAfterFailedDelivery(e);
+            }
+        }
+
+        /**
+         * A delivery that fails must not throw back into the stream: the stream is driven by the
+         * thread that sent the event, and would be left unable to deliver anything more. The
+         * subscription is cancelled, which unregisters it, and its subscriber is told why.
+         */
+        private void endAfterFailedDelivery(final RuntimeException failure) {
+            LOGGER.warn("Delivery to a subscription failed, ending the subscription", failure);
+            final Subscription upstream = subscription;
+            if (upstream != null) {
+                upstream.cancel();
+            }
+            try {
+                asSubscriber(() -> delegateSubscriber.onError(failure));
+            } catch (RuntimeException e) {
+                LOGGER.debug("The subscriber could not be told that its subscription ended", e);
             }
         }
 
         @Override
         public void onError(final Throwable throwable) {
-            bind();
-            try {
-                delegateSubscriber.onError(throwable);
-            } finally {
-                clear();
-            }
+            asSubscriber(() -> delegateSubscriber.onError(throwable));
         }
 
         @Override
         public void onComplete() {
-            bind();
-            try {
-                delegateSubscriber.onComplete();
-            } finally {
-                clear();
-            }
+            asSubscriber(delegateSubscriber::onComplete);
         }
 
-        private void bind() {
+        /**
+         * Runs a delivery under the subscriber's identity, then gives the thread back the identity it
+         * had before. This removes the subscriber's identity from the thread, and lets the sender
+         * carry on with its own: a thread left with no identity at all would go on as the system
+         * tenant. What the thread had is held per delivery, as deliveries can nest.
+         */
+        private void asSubscriber(final Runnable delivery) {
+            // Only the request slot is written, so only that slot is read back and restored. The
+            // other subject slots are not this class's to clear.
+            final Subject senderSubject = securityService != null ? securityService.getRequestSubject() : null;
             if (securityService != null) {
                 securityService.setCurrentSubject(subject);
             }
-            if (executionContextManager != null) {
-                executionContextManager.setCurrentContext(executionContext);
-            }
-        }
-
-        private void clear() {
-            // Always unbind: this runs on a shared producer thread, so a leaked identity would be
-            // inherited by unrelated work scheduled on it afterwards.
             try {
-                if (securityService != null) {
-                    securityService.clearCurrentSubject();
+                if (executionContextManager == null) {
+                    delivery.run();
+                } else {
+                    // executeAsTenant is used for what it does around the operation: it puts back
+                    // exactly what the thread had, including "no context yet". Reading the context
+                    // here instead would create one for a thread that has none. The context the
+                    // subscription was opened with then replaces the one executeAsTenant derived.
+                    final String tenantId = executionContext != null ? executionContext.getTenantId() : null;
+                    executionContextManager.executeAsTenant(tenantId, () -> {
+                        executionContextManager.setCurrentContext(executionContext);
+                        delivery.run();
+                    });
                 }
             } finally {
-                if (executionContextManager != null) {
-                    executionContextManager.setCurrentContext(null);
+                if (securityService != null) {
+                    if (senderSubject != null) {
+                        securityService.setCurrentSubject(senderSubject);
+                    } else {
+                        securityService.clearRequestSubject();
+                    }
                 }
             }
         }

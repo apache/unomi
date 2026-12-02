@@ -53,10 +53,22 @@ public class ExecutionResultSubscriber extends io.reactivex.subscribers.DefaultS
     }
 
     private void sendMessage(GraphQLMessage message) {
+        final String text = message.toString();
+        if (text == null) {
+            // This one result could not be turned into a message; the connection itself is fine.
+            LOGGER.warn("Subscriber could not serialize a result, skipping it");
+            return;
+        }
         try {
-            this.remote.sendString(message.toString());
-        } catch (IOException e) {
-            LOGGER.warn("Subscriber failed to send data", e);
+            // One blocking write at a time per connection: results can be produced on several threads.
+            synchronized (remote) {
+                this.remote.sendString(text);
+            }
+        } catch (IOException | RuntimeException e) {
+            // A closed or broken connection can also surface as an unchecked exception. Either way
+            // nothing more can be sent, so the subscription ends here instead of failing on every event.
+            LOGGER.warn("Subscriber failed to send data, ending the subscription", e);
+            cancel();
         }
     }
 
