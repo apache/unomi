@@ -277,6 +277,10 @@ public class EventServiceImpl implements EventService {
     }
 
     public boolean hasEventAlreadyBeenRaised(Event event, boolean session) {
+        if (session && event.getSessionId() == null) {
+            // A request can run without a session, and its events were raised in no session
+            return false;
+        }
         List<Condition> conditions = new ArrayList<Condition>();
 
         Condition profileIdCondition = new Condition(definitionsService.getConditionType("eventPropertyCondition"));
