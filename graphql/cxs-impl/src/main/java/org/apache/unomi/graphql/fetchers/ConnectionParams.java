@@ -19,6 +19,7 @@ package org.apache.unomi.graphql.fetchers;
 
 public class ConnectionParams {
     public static final int DEFAULT_PAGE_SIZE = 10;
+    public static final int MAX_PAGE_SIZE = 1000;
 
     private Integer first;
     private Integer last;
@@ -37,6 +38,22 @@ public class ConnectionParams {
                 || last != null && after != null) {
             throw new IllegalArgumentException("Incorrect params: either 'first' and 'after' or 'last' and 'before' should be used simultaneously");
         }
+        checkPageSize("first", first);
+        checkPageSize("last", last);
+    }
+
+    /**
+     * Refuses a page size that is negative or above {@link #MAX_PAGE_SIZE}.
+     *
+     * @param name the argument name, for the message
+     * @param size the requested page size, {@code null} when the argument was not given
+     * @return the size, unchanged
+     */
+    public static Integer checkPageSize(final String name, final Integer size) {
+        if (size != null && (size < 0 || size > MAX_PAGE_SIZE)) {
+            throw new IllegalArgumentException("Incorrect params: '" + name + "' must be between 0 and " + MAX_PAGE_SIZE);
+        }
+        return size;
     }
 
     public Integer getFirst() {
@@ -58,11 +75,11 @@ public class ConnectionParams {
 
     public int getOffset() {
         if (after != null) {
-            return parseInt(after, 0);
+            return Math.max(0, parseInt(after, 0));
         } else if (before != null) {
             final int beforeInt = parseInt(before, -1);
             if (beforeInt > 0) {
-                return beforeInt - (last != null ? last : DEFAULT_PAGE_SIZE);
+                return Math.max(0, beforeInt - (last != null ? last : DEFAULT_PAGE_SIZE));
             }
         }
         return 0;
