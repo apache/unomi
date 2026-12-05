@@ -595,6 +595,25 @@ class GraphQLServletSecurityValidatorTest {
         verify(securityService, never()).setCurrentSubject(any());
     }
 
+    /** A privileged operation sent with a valid public key is refused after the key was looked up. */
+    @Test
+    void validate_publicKeyIsLookedUpBeforeTheDocumentIsClassified() throws IOException {
+        when(request.getHeader("Authorization")).thenReturn(null);
+        when(request.getHeader("X-Unomi-Api-Key")).thenReturn("public-api-key");
+        stubValidPublicKey();
+
+        assertFalse(validator.validate(
+                "query { cdp { findProfiles(first:10) { edges { node { id } } } } }", null, request, response));
+        verify(tenantService).getTenantByApiKey("public-api-key", ApiKey.ApiKeyType.PUBLIC);
+        verify(securityService, never()).setCurrentSubject(any());
+    }
+
+    /** Public API key access is off unless the configuration turns it on. */
+    @Test
+    void publicApiKeyAccess_isOffByDefault() {
+        assertFalse(new GraphQLLimitsConfig().isPublicApiKeyAccessEnabled());
+    }
+
     /** The key itself is valid, so a refusal can only come from the document. */
     private void stubValidPublicKey() {
         Tenant tenant = new Tenant();
