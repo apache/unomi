@@ -41,6 +41,7 @@ import org.reactivestreams.Publisher;
 import javax.security.auth.Subject;
 import java.util.Collections;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import static org.mockito.Mockito.lenient;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -50,6 +51,7 @@ import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -63,9 +65,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * Regression coverage for authenticated subscription execution:
- * subject/context must be bound for {@code graphQL.execute}, null/omitted
- * {@code variables} must not NPE inside GraphQL, and thread-locals must be cleared afterward.
+ * Covers the WebSocket subscription protocol: authentication (upgrade and connection_init), the
+ * unauthenticated deadline, subscription execution with the subject and context bound and cleared
+ * afterward, the end of subscriptions with their socket, and malformed frames.
  */
 @ExtendWith(MockitoExtension.class)
 class SubscriptionWebSocketTest {
@@ -181,9 +183,8 @@ class SubscriptionWebSocketTest {
 
     @Test
     void subscribe_nullVariables_passesEmptyMapToExecute() {
-        // Reporter used omitted/null variables to prove unauthenticated traffic reached
-        // graphQL.execute (NPE: "variables map can't be null"). Authenticated path must
-        // normalize null → empty map before execute.
+        // graphQL.execute rejects a null variables map ("variables map can't be null"), so omitted
+        // or null variables are normalized to an empty map before execute.
         stubSuccessfulPublisherExecute();
 
         socket.onWebSocketText(startMessage("\"variables\":null"));
@@ -225,6 +226,165 @@ class SubscriptionWebSocketTest {
         verify(securityService).clearCurrentSubject();
         verify(executionContextManager).setCurrentContext(null);
         verify(session).close(anyInt(), anyString());
+    }
+
+    /** A client that goes away without stopping its subscriptions must not leave them running. */
+    @Test
+    void close_cancelsEverySubscriptionOfTheSocket() {
+        AtomicInteger cancelled = stubCancellablePublisherExecute();
+        socket.onWebSocketText(startMessageWithId("1"));
+        socket.onWebSocketText(startMessageWithId("2"));
+
+        socket.onWebSocketClose(1001, "client went away");
+
+        assertEquals(2, cancelled.get());
+    }
+
+    /** connection_terminate carries no subscription id, so it has to end all of them. */
+    @Test
+    void terminate_cancelsEverySubscriptionOfTheSocket() {
+        AtomicInteger cancelled = stubCancellablePublisherExecute();
+        socket.onWebSocketText(startMessageWithId("1"));
+        socket.onWebSocketText(startMessageWithId("2"));
+
+        socket.onWebSocketText("{\"type\":\"connection_terminate\",\"payload\":{}}");
+
+        assertEquals(2, cancelled.get());
+        verify(session).close(eq(1000), anyString());
+    }
+
+    @Test
+    void stop_cancelsOnlyTheNamedSubscription() {
+        AtomicInteger cancelled = stubCancellablePublisherExecute();
+        socket.onWebSocketText(startMessageWithId("1"));
+        socket.onWebSocketText(startMessageWithId("2"));
+
+        socket.onWebSocketText("{\"id\":\"1\",\"type\":\"stop\"}");
+        assertEquals(1, cancelled.get());
+
+        // The other one was still running: it ends with the socket.
+        socket.onWebSocketClose(1000, "done");
+        assertEquals(2, cancelled.get());
+    }
+
+    /** A stop whose payload is not an object is still a stop. */
+    @Test
+    void stop_withAnUnusablePayload_stillCancelsTheSubscription() {
+        AtomicInteger cancelled = stubCancellablePublisherExecute();
+        socket.onWebSocketText(startMessageWithId("1"));
+
+        socket.onWebSocketText("{\"id\":\"1\",\"type\":\"stop\",\"payload\":\"text\"}");
+
+        assertEquals(1, cancelled.get());
+    }
+
+    /** A subscription that finishes setting up after the socket closed is not kept. */
+    @Test
+    void start_overtakenByTheClose_isCancelled() {
+        AtomicInteger cancelled = new AtomicInteger();
+        when(executionResult.getErrors()).thenReturn(Collections.emptyList());
+        when(executionResult.getData()).thenAnswer(invocation ->
+                Flowable.<ExecutionResult>never().doOnCancel(cancelled::incrementAndGet));
+        when(graphQL.execute(any(ExecutionInput.class))).thenAnswer(invocation -> {
+            // The close notification arrives on another thread while the operation is executing.
+            socket.onWebSocketClose(1001, "client went away");
+            return executionResult;
+        });
+
+        socket.onWebSocketText(startMessageWithId("1"));
+
+        assertEquals(1, cancelled.get());
+    }
+
+    @Test
+    void start_afterTheSocketIsGone_isIgnored() {
+        socket.onWebSocketClose(1001, "client went away");
+
+        socket.onWebSocketText(startMessageWithId("1"));
+
+        verifyNoInteractions(graphQL);
+    }
+
+    /** Reusing an id must not strand the subscription that held it. */
+    @Test
+    void start_withAnIdAlreadyInUse_cancelsTheEarlierSubscription() {
+        AtomicInteger cancelled = stubCancellablePublisherExecute();
+        socket.onWebSocketText(startMessageWithId("1"));
+
+        socket.onWebSocketText(startMessageWithId("1"));
+        assertEquals(1, cancelled.get());
+
+        socket.onWebSocketClose(1000, "done");
+        assertEquals(2, cancelled.get());
+    }
+
+    /** A failed operation closes the socket, which ends the subscriptions already running on it. */
+    @Test
+    void failedStart_cancelsTheSubscriptionsAlreadyRunning() {
+        AtomicInteger cancelled = stubCancellablePublisherExecute();
+        socket.onWebSocketText(startMessageWithId("1"));
+
+        when(executionResult.getErrors()).thenReturn(Collections.singletonList(graphQLError));
+        socket.onWebSocketText(startMessageWithId("2"));
+
+        assertEquals(1, cancelled.get());
+        verify(session).close(anyInt(), anyString());
+    }
+
+    /** Frames that are not protocol messages are ignored rather than failing the connection handler. */
+    @Test
+    void malformedFrames_areIgnored() {
+        socket.onWebSocketText("not json");
+        socket.onWebSocketText("[1,2]");
+        socket.onWebSocketText("{\"id\":\"1\"}");
+        socket.onWebSocketText("{\"type\":\"connection_init\",\"payload\":[1,2]}");
+
+        verifyNoInteractions(graphQL);
+        verify(session, never()).close(anyInt(), anyString());
+    }
+
+    @Test
+    void start_withoutAQuery_isRefused() {
+        socket.onWebSocketText("{\"id\":\"1\",\"type\":\"start\",\"payload\":{\"query\":42}}");
+        socket.onWebSocketText("{\"id\":\"2\",\"type\":\"start\"}");
+        socket.onWebSocketText("{\"id\":\"3\",\"type\":\"start\",\"payload\":\"text\"}");
+
+        verifyNoInteractions(graphQL);
+        verify(session, atLeastOnce()).close(anyInt(), anyString());
+    }
+
+    @Test
+    void start_withVariablesThatAreNotAnObject_usesNoVariables() {
+        stubSuccessfulPublisherExecute();
+
+        socket.onWebSocketText(startMessage("\"variables\":\"text\""));
+
+        ArgumentCaptor<ExecutionInput> input = ArgumentCaptor.forClass(ExecutionInput.class);
+        verify(graphQL).execute(input.capture());
+        assertTrue(input.getValue().getVariables().isEmpty());
+    }
+
+    /** A message that ends the connection after the socket has gone must not fail. */
+    @Test
+    void terminate_afterTheSessionIsGone_doesNotFail() {
+        socket.onWebSocketClose(1001, "client went away");
+
+        socket.onWebSocketText("{\"type\":\"connection_terminate\",\"payload\":{}}");
+    }
+
+    /** Every start gets its own stream; the counter records how many of them were cancelled. */
+    private AtomicInteger stubCancellablePublisherExecute() {
+        AtomicInteger cancelled = new AtomicInteger();
+        when(executionResult.getErrors()).thenReturn(Collections.emptyList());
+        when(executionResult.getData()).thenAnswer(invocation ->
+                Flowable.<ExecutionResult>never().doOnCancel(cancelled::incrementAndGet));
+        when(graphQL.execute(any(ExecutionInput.class))).thenReturn(executionResult);
+        return cancelled;
+    }
+
+    private static String startMessageWithId(String id) {
+        return "{\"id\":\"" + id + "\",\"type\":\"start\",\"payload\":{"
+                + "\"query\":\"subscription { eventListener { id } }\"}}";
     }
 
     private void stubSuccessfulPublisherExecute() {

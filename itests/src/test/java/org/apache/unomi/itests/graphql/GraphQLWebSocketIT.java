@@ -21,6 +21,9 @@ import io.reactivex.Flowable;
 import io.reactivex.Observable;
 import io.reactivex.ObservableEmitter;
 import io.reactivex.subscribers.DefaultSubscriber;
+import org.apache.unomi.api.Event;
+import org.apache.unomi.api.Profile;
+import org.apache.unomi.api.services.EventService;
 import org.eclipse.jetty.websocket.api.RemoteEndpoint;
 import org.eclipse.jetty.websocket.api.Session;
 import org.eclipse.jetty.websocket.api.UpgradeException;
@@ -36,24 +39,28 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
+import java.util.Date;
 import java.util.List;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 /**
- * End-to-end GraphQL WebSocket auth regression.
- * <p>
- * Maps to the reported unauthenticated-subscription scenarios:
+ * End-to-end coverage of the GraphQL WebSocket handshake, authentication and subscriptions:
  * <ul>
- *   <li>Upgrade with no credentials → HTTP 401 (not 101)</li>
- *   <li>Upgrade with public API key only → HTTP 401 (subscriptions are never public)</li>
+ *   <li>Upgrade with no credentials, or with a public API key only → 101; the socket cannot start an
+ *       operation until connection_init authenticates it</li>
  *   <li>Upgrade with wrong Basic password → HTTP 401</li>
  *   <li>Upgrade with malformed Basic → HTTP 401</li>
  *   <li>Upgrade with valid JAAS / private key → 101, then connection_init / start work</li>
+ *   <li>A subscription receives the events of the tenant it was opened under</li>
  * </ul>
- * Unauthenticated clients must never reach {@code connection_ack} or {@code GQL_START}.
+ * A socket that has not authenticated never reaches {@code GQL_START}.
  */
 public class GraphQLWebSocketIT extends BaseGraphQLIT {
 
@@ -273,6 +280,91 @@ public class GraphQLWebSocketIT extends BaseGraphQLIT {
         }
     }
 
+    /**
+     * A subscription follows the tenant it was opened under: it receives the events of that tenant,
+     * and only those.
+     */
+    @Test
+    public void testWebSocketSubscription_receivesOnlyEventsOfItsOwnTenant() throws Exception {
+        final String otherTenantId = "graphql-ws-other-tenant";
+        if (tenantService.getTenant(otherTenantId) == null) {
+            tenantService.createTenant(otherTenantId, Collections.emptyMap());
+        }
+        WebSocketClient client = new WebSocketClient();
+        CollectingSocket socket = new CollectingSocket();
+        RemoteEndpoint remote = null;
+        try {
+            client.start();
+            ClientUpgradeRequest request = new ClientUpgradeRequest();
+            request.setHeader("Authorization", basicAuthHeader(TEST_TENANT_ID, testPrivateKeyValue));
+            remote = client.connect(socket, graphqlWebSocketUri(), request).get(10, TimeUnit.SECONDS).getRemote();
+
+            remote.sendString(resourceAsString("graphql/socket/out/init.json"));
+            Assert.assertEquals(resourceAsString("graphql/socket/in/ack.json"), socket.messages.poll(10, TimeUnit.SECONDS));
+            remote.sendString(resourceAsString("graphql/socket/out/start.json"));
+
+            // The start is handled asynchronously. Send events of the subscription's tenant until one
+            // comes back, which shows the subscription is in place.
+            String firstDelivery = null;
+            for (int i = 0; i < 20 && firstDelivery == null; i++) {
+                sendEventAs(TEST_TENANT_ID);
+                firstDelivery = socket.messages.poll(500, TimeUnit.MILLISECONDS);
+            }
+            Assert.assertNotNull("The subscription should receive the events of its own tenant", firstDelivery);
+
+            // Deliveries keep the order the events were sent in, so a delivery for the event sent
+            // under the other tenant would arrive before the last event below.
+            String otherTenantEventId = sendEventAs(otherTenantId);
+            String lastEventId = sendEventAs(TEST_TENANT_ID);
+
+            List<String> deliveries = new ArrayList<>();
+            deliveries.add(firstDelivery);
+            String delivery;
+            do {
+                delivery = socket.messages.poll(10, TimeUnit.SECONDS);
+                Assert.assertNotNull("The last event of the subscription's tenant was not delivered", delivery);
+                deliveries.add(delivery);
+            } while (!delivery.contains(lastEventId));
+
+            for (String delivered : deliveries) {
+                Assert.assertFalse("Unexpected delivery in the subscription: " + delivered,
+                        delivered.contains(otherTenantEventId));
+            }
+        } finally {
+            try {
+                // Stop the subscription even when an assertion failed, so it does not outlive the test.
+                if (remote != null) {
+                    remote.sendString(resourceAsString("graphql/socket/out/stop.json"));
+                    remote.sendString(resourceAsString("graphql/socket/out/term.json"));
+                    socket.closed.await(10, TimeUnit.SECONDS);
+                }
+                client.stop();
+            } finally {
+                tenantService.deleteTenant(otherTenantId);
+            }
+        }
+    }
+
+    /**
+     * Sends a persistent event under the given tenant and returns its identifier. The event is
+     * delivered to the subscription on this thread; the subject and execution context of the thread
+     * must be the same afterwards.
+     */
+    private String sendEventAs(final String tenantId) {
+        final Event event = new Event("graphqlSubscriptionTenantEvent", null, new Profile("graphql-ws-profile-" + tenantId),
+                "graphql-ws-scope", null, null, new Date());
+        final Object subjectBefore = securityService.getCurrentSubject();
+        executionContextManager.executeAsTenant(tenantId, () -> {
+            final Object contextBefore = executionContextManager.getCurrentContext();
+            Assert.assertNotEquals(EventService.ERROR, eventService.send(event));
+            Assert.assertSame("Sending an event changed the execution context of the sending thread",
+                    contextBefore, executionContextManager.getCurrentContext());
+        });
+        Assert.assertSame("Sending an event changed the subject of the sending thread",
+                subjectBefore, securityService.getCurrentSubject());
+        return event.getItemId();
+    }
+
     private void assertWebSocketUpgradeRejected(String authorization) throws Exception {
         WebSocketClient client = new WebSocketClient();
         Socket socket = new Socket();
@@ -373,6 +465,25 @@ public class GraphQLWebSocketIT extends BaseGraphQLIT {
 
         private void cancelListeners() {
             this.messageListeners.forEach(future -> future.cancel(false));
+        }
+    }
+
+    /** Keeps every text message the server sends, in the order received. */
+    private static class CollectingSocket extends WebSocketAdapter {
+
+        private final BlockingQueue<String> messages = new LinkedBlockingQueue<>();
+
+        private final CountDownLatch closed = new CountDownLatch(1);
+
+        @Override
+        public void onWebSocketText(String message) {
+            messages.add(message);
+        }
+
+        @Override
+        public void onWebSocketClose(int statusCode, String reason) {
+            super.onWebSocketClose(statusCode, reason);
+            closed.countDown();
         }
     }
 

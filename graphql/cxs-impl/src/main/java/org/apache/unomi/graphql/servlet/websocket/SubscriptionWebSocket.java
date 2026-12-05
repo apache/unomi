@@ -25,6 +25,7 @@ import org.apache.unomi.api.security.SecurityService;
 import org.apache.unomi.api.services.ExecutionContextManager;
 import org.apache.unomi.graphql.services.ServiceManager;
 import org.apache.unomi.graphql.servlet.auth.GraphQLServletSecurityValidator;
+import org.eclipse.jetty.websocket.api.RemoteEndpoint;
 import org.eclipse.jetty.websocket.api.Session;
 import org.eclipse.jetty.websocket.api.WebSocketAdapter;
 import org.reactivestreams.Publisher;
@@ -33,8 +34,10 @@ import org.slf4j.LoggerFactory;
 
 import javax.security.auth.Subject;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ScheduledExecutorService;
@@ -78,7 +81,11 @@ public class SubscriptionWebSocket extends WebSocketAdapter {
 
     private final ExecutionContextManager executionContextManager;
 
-    private Map<String, ExecutionResultSubscriber> subscriptions = new HashMap<String, ExecutionResultSubscriber>();
+    /** Guarded by itself: frames and the close notification can arrive on different threads. */
+    private final Map<String, ExecutionResultSubscriber> subscriptions = new HashMap<String, ExecutionResultSubscriber>();
+
+    /** Set once the socket is closing, so a subscription that is still being set up is not kept. */
+    private volatile boolean closed;
 
     public SubscriptionWebSocket(GraphQL graphQL, ServiceManager serviceManager,
                                  Subject subject, ExecutionContext executionContext,
@@ -119,7 +126,12 @@ public class SubscriptionWebSocket extends WebSocketAdapter {
     public void onWebSocketClose(int statusCode, String reason) {
         LOGGER.info("Closing web socket");
         cancelAuthenticationDeadline();
-        super.onWebSocketClose(statusCode, reason);
+        try {
+            // The client may leave without stopping its subscriptions; they end with the socket.
+            cancelAllSubscriptions();
+        } finally {
+            super.onWebSocketClose(statusCode, reason);
+        }
     }
 
     /**
@@ -153,7 +165,7 @@ public class SubscriptionWebSocket extends WebSocketAdapter {
         // Deliberately not logging the message: connection_init carries the client's credentials.
         LOGGER.debug("Got web socket message of {} characters", textMessage == null ? 0 : textMessage.length());
         final GraphQLMessage message = GraphQLMessage.fromJson(textMessage);
-        if (message == null) {
+        if (message == null || message.getType() == null) {
             return;
         }
 
@@ -197,24 +209,46 @@ public class SubscriptionWebSocket extends WebSocketAdapter {
     }
 
     private void closeConnection(GraphQLMessage message, int statusCode, String reason) {
-        unsubscribe(message);
-        getSession().close(statusCode, reason);
+        cancelAllSubscriptions();
+        final Session session = getSession();
+        if (session != null) {
+            session.close(statusCode, reason);
+        }
     }
 
     private void sendMessage(GraphQLMessage message) {
+        final RemoteEndpoint remote = getRemote();
+        if (remote == null) {
+            return;
+        }
         try {
-            getRemote().sendString(message.toString());
+            // Shares the write lock of the subscriptions' own deliveries on this connection.
+            synchronized (remote) {
+                remote.sendString(message.toString());
+            }
         } catch (IOException e) {
             LOGGER.error("Web socket error when sending a message", e);
         }
     }
 
     private void unsubscribe(GraphQLMessage message) {
-        final ExecutionResultSubscriber sub = subscriptions.get(message.getId());
+        final ExecutionResultSubscriber sub;
+        synchronized (subscriptions) {
+            sub = subscriptions.remove(message.getId());
+        }
         if (sub != null) {
             sub.unsubscribe();
-            subscriptions.remove(message.getId());
         }
+    }
+
+    private void cancelAllSubscriptions() {
+        final List<ExecutionResultSubscriber> toCancel;
+        synchronized (subscriptions) {
+            closed = true;
+            toCancel = new ArrayList<>(subscriptions.values());
+            subscriptions.clear();
+        }
+        toCancel.forEach(ExecutionResultSubscriber::unsubscribe);
     }
 
     /**
@@ -324,20 +358,34 @@ public class SubscriptionWebSocket extends WebSocketAdapter {
 
     private void subscribe(GraphQLMessage message) {
         final Map<String, Object> payload = message.getPayload();
+        final RemoteEndpoint remote = getRemote();
+        if (remote == null) {
+            // The socket is already gone: there is nobody to deliver to.
+            return;
+        }
 
         try {
             securityService.setCurrentSubject(subject);
             executionContextManager.setCurrentContext(executionContext);
 
-            Map<String, Object> variables = (Map<String, Object>) payload.get("variables");
-            if (variables == null) {
-                variables = new HashMap<>();
+            final Object query = payload != null ? payload.get("query") : null;
+            if (!(query instanceof String)) {
+                final String error = "A start message needs a query";
+                sendMessage(GraphQLMessage.create(message.getId())
+                        .errors(Collections.singletonList(error))
+                        .build());
+                closeConnection(message, error);
+                return;
             }
+            final Object variablesValue = payload.get("variables");
+            final Map<String, Object> variables = variablesValue instanceof Map
+                    ? (Map<String, Object>) variablesValue : new HashMap<>();
+            final Object operationName = payload.get("operationName");
 
             ExecutionInput executionInput = ExecutionInput.newExecutionInput()
-                    .query((String) payload.get("query"))
+                    .query((String) query)
                     .variables(variables)
-                    .operationName((String) payload.get("operationName"))
+                    .operationName(operationName instanceof String ? (String) operationName : null)
                     .context(serviceManager)
                     .build();
 
@@ -359,10 +407,23 @@ public class SubscriptionWebSocket extends WebSocketAdapter {
             }
 
             Publisher<ExecutionResult> publisher = executionResult.getData();
-            ExecutionResultSubscriber subscriber = new ExecutionResultSubscriber(message.getId(), getRemote());
+            ExecutionResultSubscriber subscriber = new ExecutionResultSubscriber(message.getId(), remote);
             publisher.subscribe(subscriber);
 
-            subscriptions.put(message.getId(), subscriber);
+            final ExecutionResultSubscriber replaced;
+            final boolean keep;
+            synchronized (subscriptions) {
+                keep = !closed;
+                replaced = keep ? subscriptions.put(message.getId(), subscriber) : null;
+            }
+            if (replaced != null) {
+                // The client reused an id: the subscription that held it would otherwise never end.
+                replaced.unsubscribe();
+            }
+            if (!keep) {
+                // The socket closed while this subscription was being set up.
+                subscriber.unsubscribe();
+            }
         } finally {
             try {
                 securityService.clearCurrentSubject();
