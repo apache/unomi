@@ -71,6 +71,8 @@ curl -X POST http://localhost:8181/cxs/tenants \
   }'
 ----
 
+A tenant ID is 2 to 32 characters long, made of letters, digits, hyphens and underscores, and starts and ends with a letter or digit. It cannot be an existing tenant's ID followed by an underscore and more characters, nor the start of one: with a tenant `acme`, `acme_eu` is refused and `acme-eu` is accepted. If two such tenants already exist, Unomi logs a warning naming them; recreate one of them under another ID.
+
 `publicCorsAllowedOrigins` is optional: it lists the websites that may use the visitor cookie with this tenant's key (see <<_public_tracker_tenant_origins,Websites listed by each tenant>>). An invalid entry is refused with `400`.
 
 Protected event types (`sessionCreated`, `sessionReassigned`, `profileUpdated`, `ruleFired`, `updateProperties`, plus

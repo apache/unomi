@@ -49,6 +49,7 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -144,7 +145,8 @@ public class TenantServiceImplTest {
         assertEquals("second", tenantService.getOrCreateTenant("default", Collections.emptyMap())
                 .getProperties().get("name"));
 
-        verify(persistenceService, times(2)).load("default", Tenant.class);
+        // One read per getOrCreateTenant, plus the one saveTenant makes to see whether the tenant is new.
+        verify(persistenceService, times(3)).load("default", Tenant.class);
     }
 
     @Test
@@ -407,7 +409,8 @@ public class TenantServiceImplTest {
         when(persistenceService.load("fresh-tenant", Tenant.class)).thenReturn(tenant);
 
         assertEquals("fresh-tenant", tenantService.getTenantByApiKey("new-key").getItemId());
-        verify(persistenceService, times(1)).getAllItems(Tenant.class);
+        // One listing for the first lookup and one for saveTenant's ID check on the new tenant; none for the second lookup.
+        verify(persistenceService, times(2)).getAllItems(Tenant.class);
     }
 
     @Test
@@ -503,6 +506,86 @@ public class TenantServiceImplTest {
         for (Tenant tenant : tenants) {
             when(persistenceService.load(tenant.getItemId(), Tenant.class)).thenReturn(tenant);
         }
+    }
+
+    @Test
+    public void createTenantRefusesAnIdThatExtendsAnExistingTenantId() {
+        Tenant existing = new Tenant();
+        existing.setItemId("acme");
+        when(persistenceService.getAllItems(Tenant.class)).thenReturn(Collections.singletonList(existing));
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> tenantService.createTenant("acme_eu", Collections.emptyMap()));
+
+        assertTrue(exception.getMessage().contains("acme"), exception.getMessage());
+        verify(persistenceService, never()).save(any(Tenant.class));
+    }
+
+    @Test
+    public void createTenantRefusesAnIdThatAnExistingTenantIdExtends() {
+        Tenant existing = new Tenant();
+        existing.setItemId("acme_eu");
+        when(persistenceService.getAllItems(Tenant.class)).thenReturn(Collections.singletonList(existing));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> tenantService.createTenant("acme", Collections.emptyMap()));
+        verify(persistenceService, never()).save(any(Tenant.class));
+    }
+
+    @Test
+    public void createTenantRefusesAnIdThatExtendsTheSystemTenantId() {
+        assertThrows(IllegalArgumentException.class,
+                () -> tenantService.createTenant("system_eu", Collections.emptyMap()));
+        verify(persistenceService, never()).save(any(Tenant.class));
+    }
+
+    @Test
+    public void saveTenantRefusesANewTenantWhoseIdOverlapsAnExistingOne() {
+        Tenant existing = new Tenant();
+        existing.setItemId("acme");
+        when(persistenceService.getAllItems(Tenant.class)).thenReturn(Collections.singletonList(existing));
+        Tenant added = new Tenant();
+        added.setItemId("acme_eu");
+
+        assertThrows(IllegalArgumentException.class, () -> tenantService.saveTenant(added));
+        verify(persistenceService, never()).save(any(Tenant.class));
+    }
+
+    @Test
+    public void saveTenantStillSavesAnExistingTenantWhoseIdOverlapsAnotherOne() {
+        Tenant first = new Tenant();
+        first.setItemId("acme");
+        Tenant second = new Tenant();
+        second.setItemId("acme_eu");
+        when(persistenceService.load("acme_eu", Tenant.class)).thenReturn(second);
+
+        tenantService.saveTenant(second);
+
+        verify(persistenceService).save(second);
+    }
+
+    @Test
+    public void overlappingIdPairsListsExistingTenantsThatOverlap() {
+        List<Tenant> tenants = new ArrayList<>();
+        for (String id : new String[]{"acme", "acme_eu", "acme_eu_west", "other", "acme-us", "system_old"}) {
+            Tenant tenant = new Tenant();
+            tenant.setItemId(id);
+            tenants.add(tenant);
+        }
+
+        assertEquals(java.util.Arrays.asList("acme / acme_eu", "acme / acme_eu_west", "acme_eu / acme_eu_west", "system / system_old"),
+                TenantServiceImpl.overlappingIdPairs(tenants));
+        assertTrue(TenantServiceImpl.overlappingIdPairs(Collections.emptyList()).isEmpty());
+    }
+
+    @Test
+    public void tenantIdsOverlapOnlyAcrossAnUnderscore() {
+        assertTrue(TenantServiceImpl.idsOverlap("acme", "acme_eu"));
+        assertTrue(TenantServiceImpl.idsOverlap("acme_eu", "acme"));
+        assertFalse(TenantServiceImpl.idsOverlap("acme", "acme-eu"));
+        assertFalse(TenantServiceImpl.idsOverlap("acme", "acmeeu"));
+        assertFalse(TenantServiceImpl.idsOverlap("acme_eu", "acme_us"));
+        assertFalse(TenantServiceImpl.idsOverlap("acme", "acme"));
     }
 
     @Test
