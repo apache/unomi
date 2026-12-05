@@ -778,7 +778,7 @@ public class OpenSearchPersistenceServiceImpl implements PersistenceService, Syn
                         // Special handling for session we check the latest available index directly to speed up session loading
                         GetRequest.Builder getRequest = new GetRequest.Builder().index(sessionSpecialDirectAccess ? sessionLatestIndex : getIndex(itemType)).id(documentId);
                         GetResponse<T> response = client.get(getRequest.build(), clazz);
-                        if (response.found()) {
+                        if (response.found() && belongsToTenant(response.source(), getTenantId())) {
                             T value = response.source();
                             setMetadata(value, response.id(), response.version(), response.seqNo(), response.primaryTerm(), response.index());
                             return value;
@@ -2967,6 +2967,19 @@ public class OpenSearchPersistenceServiceImpl implements PersistenceService, Syn
 
     private String getIndexNameForItemType(String itemType) {
         return itemTypeIndexNameMap.getOrDefault(itemType, itemType);
+    }
+
+    /**
+     * Tells whether an item read by document id belongs to the tenant that asked for it. A document
+     * id is the tenant id, an underscore and the item id, so the id built for one tenant can be the
+     * id of another tenant's document; such an item is treated as not found.
+     *
+     * @param item     the item that was read
+     * @param tenantId the tenant the read was made for
+     * @return {@code false} only when the item carries another tenant's id
+     */
+    static boolean belongsToTenant(Item item, String tenantId) {
+        return item == null || item.getTenantId() == null || item.getTenantId().equals(tenantId);
     }
 
     private String getDocumentIDForItemType(String itemId, String itemType) {

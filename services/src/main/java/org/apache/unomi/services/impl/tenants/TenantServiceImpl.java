@@ -62,6 +62,7 @@ public class TenantServiceImpl implements TenantService {
     private final ConcurrentHashMap<String, CachedTenant> getOrCreateCache = new ConcurrentHashMap<>();
     /** Serializes load/create so concurrent first requests on this node create the tenant once. */
     private final ReentrantLock getOrCreateLock = new ReentrantLock();
+    private final Set<String> reportedOverlappingIds = ConcurrentHashMap.newKeySet();
     /** Replaced in tests to make cache entries expire without waiting. */
     LongSupplier nanoClock = System::nanoTime;
     private PersistenceService persistenceService;
@@ -141,7 +142,11 @@ public class TenantServiceImpl implements TenantService {
             return;
         }
         apiKeyIndex = new TenantApiKeyIndex(
-                () -> executionContextManager.executeAsSystem(() -> persistenceService.getAllItems(Tenant.class)),
+                () -> {
+                    List<Tenant> tenants = executionContextManager.executeAsSystem(() -> persistenceService.getAllItems(Tenant.class));
+                    warnAboutOverlappingIds(tenants);
+                    return tenants;
+                },
                 tenantId -> executionContextManager.executeAsSystem(() -> persistenceService.load(tenantId, Tenant.class)),
                 nanoClock, apiKeyRefreshInterval, apiKeyMissRefreshInterval);
     }
@@ -200,6 +205,63 @@ public class TenantServiceImpl implements TenantService {
         if (getTenant(tenantId) != null) {
             throw new IllegalArgumentException("Tenant with ID " + tenantId + " already exists");
         }
+        refuseOverlappingId(tenantId);
+    }
+
+    /** Refuses an ID for a new tenant that overlaps the reserved ID or an existing tenant's ID (see {@link #idsOverlap}). */
+    private void refuseOverlappingId(String tenantId) {
+        if (idsOverlap(tenantId, SYSTEM_TENANT)) {
+            throw new IllegalArgumentException("Tenant ID cannot start with the reserved ID " + SYSTEM_TENANT + " followed by an underscore");
+        }
+        for (Tenant existing : getAllTenants()) {
+            if (idsOverlap(tenantId, existing.getItemId())) {
+                throw new IllegalArgumentException("Tenant ID " + tenantId + " cannot be used together with tenant "
+                        + existing.getItemId() + ": neither ID may be the other one followed by an underscore");
+            }
+        }
+    }
+
+    /**
+     * Tells whether one tenant id is the other one followed by an underscore, as in {@code acme}
+     * and {@code acme_eu}. Stored document ids are the tenant id, an underscore and the item id, so
+     * two such tenants could build the same document id for different items.
+     */
+    static List<String> overlappingIdPairs(List<Tenant> tenants) {
+        Set<String> ids = new HashSet<>();
+        ids.add(SYSTEM_TENANT);
+        if (tenants != null) {
+            for (Tenant tenant : tenants) {
+                if (tenant != null && tenant.getItemId() != null) {
+                    ids.add(tenant.getItemId());
+                }
+            }
+        }
+        List<String> pairs = new ArrayList<>();
+        for (String id : ids) {
+            for (int i = id.indexOf('_'); i > 0; i = id.indexOf('_', i + 1)) {
+                String prefix = id.substring(0, i);
+                if (ids.contains(prefix)) {
+                    pairs.add(prefix + " / " + id);
+                }
+            }
+        }
+        Collections.sort(pairs);
+        return pairs;
+    }
+
+    /** Logs, once per pair, tenants that already exist with overlapping ids (see {@link #idsOverlap}). */
+    private void warnAboutOverlappingIds(List<Tenant> tenants) {
+        for (String pair : overlappingIdPairs(tenants)) {
+            if (reportedOverlappingIds.add(pair)) {
+                LOGGER.warn("Tenant IDs {} overlap: one is the other followed by an underscore, so their stored "
+                        + "document ids can coincide. Recreate one of the two tenants under another ID.", pair);
+            }
+        }
+    }
+
+    static boolean idsOverlap(String first, String second) {
+        return first != null && second != null
+                && (first.startsWith(second + "_") || second.startsWith(first + "_"));
     }
 
     @Override
@@ -368,6 +430,10 @@ public class TenantServiceImpl implements TenantService {
 
     @Override
     public void saveTenant(Tenant tenant) {
+        // A save under an ID that no tenant has yet creates a tenant, so the ID follows the creation rule.
+        if (tenant != null && tenant.getItemId() != null && getTenant(tenant.getItemId()) == null) {
+            refuseOverlappingId(tenant.getItemId());
+        }
         executionContextManager.executeAsSystem(() -> {
             persistenceService.save(tenant);
             // Searches over tenants (API key lookup, the tracker's tenant origins) see the change at once.
