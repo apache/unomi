@@ -24,6 +24,7 @@ import org.apache.unomi.api.Profile;
 import org.apache.unomi.api.conditions.Condition;
 import org.apache.unomi.api.services.EventService;
 import org.apache.unomi.graphql.condition.factories.EventConditionFactory;
+import org.apache.unomi.graphql.fetchers.ConnectionParams;
 import org.apache.unomi.graphql.fetchers.EventConnectionDataFetcher;
 import org.apache.unomi.graphql.services.ServiceManager;
 import org.apache.unomi.graphql.types.output.CDPEventConnection;
@@ -37,7 +38,7 @@ public class ProfileLastEventsConnectionDataFetcher extends EventConnectionDataF
 
     public ProfileLastEventsConnectionDataFetcher(Profile profile, Integer count) {
         this.profile = profile;
-        this.count = count != null ? count : DEFAULT_SIZE;
+        this.count = count != null ? ConnectionParams.checkPageSize("count", count) : DEFAULT_SIZE;
     }
 
     @Override
