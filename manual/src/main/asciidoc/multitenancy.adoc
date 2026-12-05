@@ -380,7 +380,7 @@ curl -X DELETE http://localhost:8181/cxs/tenants/my-tenant \
 
 ==== GraphQL Support
 
-GraphQL endpoints support both public and private authentication methods:
+GraphQL requests authenticate with the tenant private key or administrator credentials. A tenant public API key is accepted only when public API key access is enabled (see <<_graphql_api,GraphQL API>> authentication):
 
 [source,bash]
 ----

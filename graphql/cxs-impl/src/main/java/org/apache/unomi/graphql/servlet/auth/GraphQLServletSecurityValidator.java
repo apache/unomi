@@ -166,14 +166,23 @@ public class GraphQLServletSecurityValidator {
         return false;
     }
 
-    /** Sets the tenant context and returns {@code true} for a public operation with a valid public API key. */
+    /**
+     * Sets the tenant context and returns {@code true} for a public operation with a valid public API key.
+     * Public API key access is a setting, off unless configured: without it every request needs a
+     * private key or an administrator login.
+     */
     private boolean isPublicApiKeyCall(String query, String operationName, HttpServletRequest req) {
-        String apiKey = req.getHeader("X-Unomi-Api-Key");
-        if (apiKey == null || !isPublicOperation(query, operationName)) {
+        if (limitsConfig == null || !limitsConfig.isPublicApiKeyAccessEnabled()) {
             return false;
         }
+        String apiKey = req.getHeader("X-Unomi-Api-Key");
+        if (apiKey == null) {
+            return false;
+        }
+        // The key is checked before the document is parsed, so only a caller with a valid key
+        // makes the server parse a document.
         Tenant tenant = tenantService.getTenantByApiKey(apiKey, ApiKey.ApiKeyType.PUBLIC);
-        if (tenant == null) {
+        if (tenant == null || !isPublicOperation(query, operationName)) {
             return false;
         }
         Subject subject = securityService.createSubject(tenant.getItemId(), false);

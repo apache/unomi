@@ -30,8 +30,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Bound GraphQL query size and analysis cost. Defaults leave GraphiQL introspection and the public
- * {@code getProfile} / {@code processEvents} fields usable.
+ * GraphQL settings: bounds on query size and analysis cost, and whether a tenant public API key may
+ * call GraphQL. The bounds' defaults leave GraphiQL introspection usable.
  */
 @Component(service = GraphQLLimitsConfig.class, immediate = true, configurationPid = "org.apache.unomi.graphql")
 @Designate(ocd = GraphQLLimitsConfig.Config.class)
@@ -53,12 +53,17 @@ public class GraphQLLimitsConfig {
 
         @AttributeDefinition(description = "Maximum GraphQL query complexity. Zero or less disables the check.")
         int max_query_complexity() default 3000;
+
+        @AttributeDefinition(description = "Whether a tenant public API key may call GraphQL (getProfile, processEvents and introspection). "
+                + "When false, every GraphQL request needs a tenant private key or an administrator login.")
+        boolean public_api_key_access_enabled() default false;
     }
 
     private volatile int maxQueryLengthChars = 262144;
     private volatile int maxRequestBodyBytes = 524288;
     private volatile int maxQueryDepth = 24;
     private volatile int maxQueryComplexity = 3000;
+    private volatile boolean publicApiKeyAccessEnabled;
 
     private volatile GraphQLSchemaUpdater schemaUpdater;
 
@@ -80,8 +85,10 @@ public class GraphQLLimitsConfig {
         this.maxRequestBodyBytes = config.max_request_body_bytes();
         this.maxQueryDepth = config.max_query_depth();
         this.maxQueryComplexity = config.max_query_complexity();
-        LOGGER.info("GraphQL limits: length={}, bodyBytes={}, depth={}, complexity={}",
-                maxQueryLengthChars, maxRequestBodyBytes, maxQueryDepth, maxQueryComplexity);
+        this.publicApiKeyAccessEnabled = config.public_api_key_access_enabled();
+        LOGGER.info("GraphQL limits: length={}, bodyBytes={}, depth={}, complexity={}; public API key access: {}",
+                maxQueryLengthChars, maxRequestBodyBytes, maxQueryDepth, maxQueryComplexity,
+                publicApiKeyAccessEnabled ? "enabled" : "disabled");
         GraphQLSchemaUpdater updater = this.schemaUpdater;
         if (updater != null) {
             updater.updateSchema();
@@ -102,5 +109,9 @@ public class GraphQLLimitsConfig {
 
     public int getMaxQueryComplexity() {
         return maxQueryComplexity;
+    }
+
+    public boolean isPublicApiKeyAccessEnabled() {
+        return publicApiKeyAccessEnabled;
     }
 }
