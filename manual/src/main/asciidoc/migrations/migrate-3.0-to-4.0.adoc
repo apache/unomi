@@ -475,7 +475,7 @@ In addition to tenant API keys, Unomi 4.0 hardens several contracts that can bre
 
 |GraphQL query limits
 |GraphQL documents had no server-side size, depth, or complexity bound beyond container limits.
-|GraphQL under `/graphql` applies configurable length, body size, depth, and complexity limits (`org.apache.unomi.graphql.*`). Defaults leave GraphiQL introspection and the public `getProfile` / `processEvents` fields usable. See <<_graphql_query_limits,GraphQL query limits>>.
+|GraphQL under `/graphql` applies configurable length, body size, depth, and complexity limits (`org.apache.unomi.graphql.*`). Defaults leave GraphiQL introspection usable. A tenant public API key may call GraphQL only when `org.apache.unomi.graphql.public.api.key.access.enabled` is `true` (default `false`). See <<_graphql_query_limits,GraphQL query limits>>.
 
 |GraphQL over HTTP
 |`GET /graphql` ran any operation, mutations included, and `POST /graphql` parsed a JSON body whatever its `Content-Type`.

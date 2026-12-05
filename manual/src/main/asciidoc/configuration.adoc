@@ -774,7 +774,9 @@ org.apache.unomi.graphql.max.query.depth=${env:UNOMI_GRAPHQL_MAX_QUERY_DEPTH:-24
 org.apache.unomi.graphql.max.query.complexity=${env:UNOMI_GRAPHQL_MAX_QUERY_COMPLEXITY:-3000}
 ----
 
-The defaults leave GraphiQL introspection and the public `getProfile` / `processEvents` fields usable. Oversized requests are refused with HTTP 413 before the document is parsed. Changes to these settings apply to HTTP requests as soon as the configuration is updated.
+A tenant public API key may call GraphQL only when `org.apache.unomi.graphql.public.api.key.access.enabled` (environment variable `UNOMI_GRAPHQL_PUBLIC_API_KEY_ACCESS_ENABLED`) is `true`; the default is `false`. See <<_graphql_api,GraphQL API>> authentication.
+
+The defaults leave GraphiQL introspection usable. Oversized requests are refused with HTTP 413 before the document is parsed. Changes to these settings apply to HTTP requests as soon as the configuration is updated.
 
 GraphQL subscriptions over WebSocket are handled differently:
 

@@ -95,6 +95,7 @@ class GraphQLServletSecurityValidatorTest {
         previousConfiguration = Configuration.getConfiguration();
         Configuration.setConfiguration(new AlwaysSucceedingKarafConfiguration());
         lenient().when(limitsConfig.getMaxQueryLengthChars()).thenReturn(262144);
+        lenient().when(limitsConfig.isPublicApiKeyAccessEnabled()).thenReturn(true);
         validator = new GraphQLServletSecurityValidator(
                 tenantService, securityService, executionContextManager,
                 () -> AdminTenantConfig.DEFAULT_ADMIN_TENANT_ID, limitsConfig);
@@ -382,6 +383,7 @@ class GraphQLServletSecurityValidatorTest {
         // Subscriptions are never public: public API key must not authenticate a subscription query.
         when(request.getHeader("Authorization")).thenReturn(null);
         lenient().when(request.getHeader("X-Unomi-Api-Key")).thenReturn("public-api-key");
+        stubValidPublicKey();
 
         boolean authenticated = validator.validate(
                 "subscription { eventListener { id } }", null, request, response);
@@ -408,6 +410,7 @@ class GraphQLServletSecurityValidatorTest {
         // public-operation gate could be tricked into classifying a privileged or ambiguous document as
         // public. They must all fail closed - no public branch, and with no Authorization header, 401.
         lenient().when(request.getHeader("X-Unomi-Api-Key")).thenReturn("public-api-key");
+        stubValidPublicKey();
 
         // A privileged mutation smuggled as a second operation and selected by operationName.
         assertNotPublic("query GetProfile { cdp { getProfile(profileID:{id:\"x\"}) { id } } } "
@@ -508,6 +511,7 @@ class GraphQLServletSecurityValidatorTest {
     void validate_withFailingAuthorization_andPrivilegedOperation_isRejected() throws IOException {
         when(request.getHeader("Authorization")).thenReturn("Basic not-valid-base64");
         lenient().when(request.getHeader("X-Unomi-Api-Key")).thenReturn("public-api-key");
+        stubValidPublicKey();
 
         boolean authenticated = validator.validate(
                 "query { cdp { findProfiles(first:10) { edges { node { id } } } } }", null, request, response);
@@ -515,7 +519,6 @@ class GraphQLServletSecurityValidatorTest {
         assertFalse(authenticated);
         verify(response).sendError(HttpServletResponse.SC_UNAUTHORIZED);
         verify(securityService, never()).setCurrentSubject(any());
-        verify(tenantService, never()).getTenantByApiKey(anyString(), eq(ApiKey.ApiKeyType.PUBLIC));
     }
 
     /** A failing Basic header with an unknown public key is still a 401, never public access. */
@@ -532,6 +535,71 @@ class GraphQLServletSecurityValidatorTest {
         verify(response).addHeader("WWW-Authenticate", "Basic realm=\"karaf\"");
         verify(response).sendError(HttpServletResponse.SC_UNAUTHORIZED);
         verify(securityService, never()).setCurrentSubject(any());
+    }
+
+    /** With the setting off (the default), a valid public key does not open any operation. */
+    @Test
+    void validate_publicApiKeyAccessDisabled_rejectsPublicOperation() throws IOException {
+        when(limitsConfig.isPublicApiKeyAccessEnabled()).thenReturn(false);
+        when(request.getHeader("Authorization")).thenReturn(null);
+        lenient().when(request.getHeader("X-Unomi-Api-Key")).thenReturn("public-api-key");
+        stubValidPublicKey();
+
+        boolean authenticated = validator.validate(
+                "query { cdp { getProfile(profileID:{id:\"x\"}) { id } } }", null, request, response);
+
+        assertFalse(authenticated);
+        verify(response).sendError(HttpServletResponse.SC_UNAUTHORIZED);
+        verify(securityService, never()).setCurrentSubject(any());
+        verify(tenantService, never()).getTenantByApiKey(anyString(), eq(ApiKey.ApiKeyType.PUBLIC));
+    }
+
+    /** With the setting off, introspection needs credentials like everything else. */
+    @Test
+    void validate_publicApiKeyAccessDisabled_rejectsIntrospection() throws IOException {
+        when(limitsConfig.isPublicApiKeyAccessEnabled()).thenReturn(false);
+        when(request.getHeader("Authorization")).thenReturn(null);
+        lenient().when(request.getHeader("X-Unomi-Api-Key")).thenReturn("public-api-key");
+        stubValidPublicKey();
+
+        assertFalse(validator.validate("query { __schema { types { name } } }", null, request, response));
+        verify(securityService, never()).setCurrentSubject(any());
+    }
+
+    /** With the setting off, a private key still works. */
+    @Test
+    void validate_publicApiKeyAccessDisabled_keepsPrivateKeyAccess() throws IOException {
+        lenient().when(limitsConfig.isPublicApiKeyAccessEnabled()).thenReturn(false);
+        Tenant tenant = new Tenant();
+        tenant.setItemId("tenant-a");
+        when(request.getHeader("Authorization"))
+                .thenReturn("Basic " + Base64.getEncoder().encodeToString("tenant-a:private-key".getBytes()));
+        when(tenantService.getTenantByApiKey("private-key", ApiKey.ApiKeyType.PRIVATE)).thenReturn(tenant);
+        lenient().when(securityService.createSubject("tenant-a", true)).thenReturn(new Subject());
+        lenient().when(executionContextManager.createContext("tenant-a"))
+                .thenReturn(new ExecutionContext("tenant-a", null, null));
+
+        assertTrue(validator.validate(
+                "query { cdp { getProfile(profileID:{id:\"x\"}) { id } } }", null, request, response));
+    }
+
+    /** An unknown public key is refused without the document being parsed. */
+    @Test
+    void validate_unknownPublicKey_isRejectedWhateverTheDocument() throws IOException {
+        when(request.getHeader("Authorization")).thenReturn(null);
+        when(request.getHeader("X-Unomi-Api-Key")).thenReturn("unknown-key");
+        when(tenantService.getTenantByApiKey("unknown-key", ApiKey.ApiKeyType.PUBLIC)).thenReturn(null);
+
+        assertFalse(validator.validate("query { cdp { getProfile ", null, request, response));
+        verify(response).sendError(HttpServletResponse.SC_UNAUTHORIZED);
+        verify(securityService, never()).setCurrentSubject(any());
+    }
+
+    /** The key itself is valid, so a refusal can only come from the document. */
+    private void stubValidPublicKey() {
+        Tenant tenant = new Tenant();
+        tenant.setItemId("pub-tenant");
+        lenient().when(tenantService.getTenantByApiKey("public-api-key", ApiKey.ApiKeyType.PUBLIC)).thenReturn(tenant);
     }
 
     private void assertNotPublic(String query, String operationName) throws IOException {

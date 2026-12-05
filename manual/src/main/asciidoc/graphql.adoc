@@ -41,9 +41,9 @@ you might need to adjust the URL to point GraphQL UI to the `/graphql` endpoint.
 
 GraphQL requests follow the same tenant security model as REST:
 
-* *Public read operations* on the `cdp` root field: send `X-Unomi-Api-Key` with a tenant **public** API key.
+* *Public API key access* is off by default. When `org.apache.unomi.graphql.public.api.key.access.enabled` (environment variable `UNOMI_GRAPHQL_PUBLIC_API_KEY_ACCESS_ENABLED`) is set to `true`, a request carrying `X-Unomi-Api-Key` with a tenant **public** API key may call `getProfile` and `processEvents` on the `cdp` root field, and run introspection. Enable it only when the holders of the public key are trusted to call these operations.
 * *Mutations and administrative queries*: HTTP Basic authentication with `tenantId:privateApiKey`, or JAAS credentials. With JAAS, `X-Unomi-Tenant-Id` selects the tenant; when it is omitted, Unomi uses the same admin default tenant as REST (default `default`). The system context needs an explicit `X-Unomi-Tenant-Id: system` and a full administrator.
-* *Introspection* (`IntrospectionQuery`): allowed without credentials for schema discovery.
+* *Introspection* (`IntrospectionQuery`): needs the same credentials as any other request.
 
 See <<_multitenancy,Multi-tenancy>> for key management.
 
