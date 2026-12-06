@@ -240,11 +240,11 @@ To merge the branch into master.
 
 ==== Installing a Search Engine
 
-Apache Unomi 4.x does not embed a search engine. Install Elasticsearch 9.x or OpenSearch 3.x as a standalone service. See <<_migrate_from_2_x_to_3_0,Migrate from 2.x to 3.0>> and <<_migrate_from_3_0_to_4_0,Migrate from 3.0 to 4.0>> for version requirements.
+Apache Unomi 4.x does not embed a search engine. Install Elasticsearch 9 or OpenSearch 3 as a standalone service. The Java clients do not have to use the same version number as that server.
 
 ===== Option 1: Using Elasticsearch
 
-1. Download Elasticsearch 9.4.3 from: https://www.elastic.co/downloads/past-releases/elasticsearch-9-4-3[https://www.elastic.co/downloads/past-releases/elasticsearch-9-4-3]
+1. Download Elasticsearch 9 from https://www.elastic.co/downloads/elasticsearch[https://www.elastic.co/downloads/elasticsearch]. The Docker examples in this manual use 9.4.3, which is one Elasticsearch 9 release.
 
 2. Uncompress the downloaded package into a directory
 
@@ -269,7 +269,7 @@ bin\elasticsearch.bat (Windows)
 
 ===== Option 2: Using OpenSearch
 
-The recommended way to run OpenSearch is using Docker Compose:
+OpenSearch persistence supports OpenSearch 3. The example below uses 3.7.0, which is one OpenSearch 3 release. The recommended way to run OpenSearch is using Docker Compose:
 
 1. Create a `docker-compose.yml` file with the following content:
 

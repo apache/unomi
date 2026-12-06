@@ -123,6 +123,13 @@
             <groupId>org.opensearch.client</groupId>
             <artifactId>opensearch-java</artifactId>
         </dependency>
+        <!-- Compile-only. OpenSearch Java client 3.11 exposes a streaming bulk type that
+             implements Publisher. The bundle is already installed by the Karaf feature. -->
+        <dependency>
+            <groupId>org.reactivestreams</groupId>
+            <artifactId>reactive-streams</artifactId>
+            <scope>provided</scope>
+        </dependency>
 
         <dependency>
             <groupId>org.slf4j</groupId>
@@ -198,8 +205,8 @@
                             *
                         </Import-Package>
                         <Export-Package>
-                            org.opensearch.*;version="${opensearch.version}",
-                            org.opensearch.index.query.*;version="${opensearch.version}",
+                            org.opensearch.*;version="${opensearch.rest.client.version}",
+                            org.opensearch.index.query.*;version="${opensearch.rest.client.version}",
                             org.apache.unomi.persistence.opensearch;version="${project.version}"
                         </Export-Package>
                         <Embed-Dependency>

@@ -206,7 +206,7 @@ https://issues.apache.org/jira/browse/UNOMI-901[UNOMI-901] acceptance criteria: 
 
 JIRA comment (decoupling option): if JDK 17 + Karaf upgrade is too heavy for a *2.x* maintenance branch, Elastic's ES 8 Java API client (Java 8+) can talk to ES 9 clusters as an interim step — but *Karaf upgrades belong on Unomi 3*, not 2.x.
 
-For Unomi 3 platform work, treat ES client, IT Docker tag, and compose files as one atomic bump (<<_upgrade_elasticsearch,Elasticsearch>>).
+The Java client can move without the server image (<<_upgrade_elasticsearch,Elasticsearch>>, <<_upgrade_opensearch,OpenSearch>>). Persistence supports Elasticsearch 9 and OpenSearch 3. See https://issues.apache.org/jira/browse/UNOMI-1079[UNOMI-1079].
 
 ===== Dependency upgrade strategy (UNOMI-829)
 

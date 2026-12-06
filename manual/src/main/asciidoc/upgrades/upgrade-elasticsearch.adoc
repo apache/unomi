@@ -27,14 +27,17 @@ Client migration is tracked in https://issues.apache.org/jira/browse/UNOMI-901[U
 |===
 | Property | Files
 
+| `elasticsearch.client.version`
+| Root `pom.xml`, `bom/pom.xml`. Java API client and its HTTP layer (`elasticsearch-java`, `elasticsearch-rest-client`). Current value: **9.5.7**.
+
 | `elasticsearch.version`
-| Root `pom.xml`, `bom/pom.xml`
+| Server image used by Docker examples, and the Elasticsearch test framework. Current image: **9.4.3**.
 
 | `elasticsearch.test.version`
-| Root `pom.xml`, IT Docker image in `itests/pom.xml`
+| Root `pom.xml`, IT Docker image in `itests/pom.xml`. Same server image as `elasticsearch.version`.
 |===
 
-Update in the same pull request: `docker/README.md`, `docker/src/main/docker/docker-compose-*.yml`, `itests/docker-compose-snapshot-analysis.yml`.
+Persistence supports **Elasticsearch 9**. The client version does not have to match that server. Change `docker/README.md`, `docker/src/main/docker/docker-compose-*.yml`, and `itests/docker-compose-snapshot-analysis.yml` only when the server image changes.
 
 Image tag example: `docker.elastic.co/elasticsearch/elasticsearch:9.4.3`.
 
@@ -102,7 +105,7 @@ OpenSearch follows the same pattern in `persistence-opensearch/core` — see <<_
 <Embed-Transitive>true</Embed-Transitive>
 ----
 
-*Embed:* `elasticsearch-java`, `elasticsearch-rest5-client` (9.4+), httpclient5, parsson, OpenTelemetry, etc.
+*Embed:* `elasticsearch-java` and `elasticsearch-rest-client` (both at `elasticsearch.client.version`), httpclient5, parsson, OpenTelemetry, etc.
 
 *Do not embed:* log4j JARs (see <<_upgrade_log4j,Log4j>>); optional codecs (brotli, zstd, netty) — use optional Import-Package only.
 
