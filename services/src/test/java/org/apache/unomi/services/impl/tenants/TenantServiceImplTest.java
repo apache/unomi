@@ -558,6 +558,8 @@ public class TenantServiceImplTest {
         Tenant second = new Tenant();
         second.setItemId("acme_eu");
         when(persistenceService.load("acme_eu", Tenant.class)).thenReturn(second);
+        org.mockito.Mockito.lenient().when(persistenceService.getAllItems(Tenant.class))
+                .thenReturn(java.util.Arrays.asList(first, second));
 
         tenantService.saveTenant(second);
 
