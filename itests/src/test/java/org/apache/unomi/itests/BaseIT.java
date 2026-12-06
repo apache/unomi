@@ -687,6 +687,8 @@ public abstract class BaseIT extends KarafTestSupport {
                 // Engine-independent; requests without an Origin header (all other ITs) are unaffected.
                 editConfigurationFilePut("etc/custom.system.properties", "org.apache.unomi.public.cors.allowedOrigins", PublicTrackerCorsIT.LISTED_ORIGIN),
                 editConfigurationFilePut("etc/custom.system.properties", "org.apache.unomi.public.cors.matchReferer", "true"),
+                // Off by default; the GraphQL ITs exercise the public API key path.
+                editConfigurationFilePut("etc/custom.system.properties", "org.apache.unomi.graphql.public.api.key.access.enabled", "true"),
                 // Default scheduler.thread.poolSize (5) is sized for the near-instant in-memory unit-test
                 // double, not a real ES/OS backend. Under real refresh/write latency, the checker, task
                 // executions, and lease-renewal heartbeats (see scheduler.adoc) compete for the same small
