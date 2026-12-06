@@ -63,7 +63,7 @@
         <maven.compiler.target>${java.version}</maven.compiler.target>
         <maven.compiler.release>${java.version}</maven.compiler.release>
 
-        <karaf.version>4.4.12</karaf.version>
+        <karaf.version>4.4.13</karaf.version>
         <elasticsearch.version>9.4.3</elasticsearch.version>
         <elasticsearch.test.version>9.4.3</elasticsearch.test.version>
         <opensearch.version>3.7.0</opensearch.version>
@@ -89,8 +89,8 @@
         <btf.version>1.3</btf.version>
         <msg-simple.version>1.2</msg-simple.version>
         <json-patch.version>1.13</json-patch.version> <!-- Embedded in the services bundle: 1.11+ jars export no OSGi packages -->
-        <jackson.version>2.22.3</jackson.version>
-        <jackson-annotations.version>2.22</jackson-annotations.version> <!-- jackson-annotations has no patch version since 2.20 -->
+        <jackson.version>2.23.0</jackson.version>
+        <jackson-annotations.version>2.23</jackson-annotations.version> <!-- jackson-annotations has no patch version since 2.20 -->
         <jackson3.version>3.1.8</jackson3.version> <!-- Jackson 3 (tools.jackson), embedded with the Elasticsearch Java client -->
         <jackson-coreutils.version>2.0</jackson-coreutils.version>
         <guava.version>16.0.1</guava.version>

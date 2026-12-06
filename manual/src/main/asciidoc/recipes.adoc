@@ -40,7 +40,7 @@ Password:
      / /| |/ /_/ / /  / /_/ / __/
     /_/ |_|\__,_/_/   \__,_/_/
 
-  Apache Karaf (4.4.12)
+  Apache Karaf (4.4.13)
 
 Hit '<tab>' for a list of available commands
 and '[cmd] --help' for help on a specific command.
