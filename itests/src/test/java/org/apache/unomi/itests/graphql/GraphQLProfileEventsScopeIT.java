@@ -68,11 +68,37 @@ public class GraphQLProfileEventsScopeIT extends BaseGraphQLIT {
             final ResponseContext context = ResponseContext.parse(response.getEntity());
 
             Assert.assertEquals(200, response.getStatusLine().getStatusCode());
+            Assert.assertNotNull("The profile should be found", context.getValue("data.cdp.getProfile"));
             final List<Map> edges = context.getValue("data.cdp.getProfile.cdp_events.edges");
             // Scope (profileId = A) AND filter (profileId = B) is unsatisfiable, so nothing is returned.
             // A regression that replaced the scope with the filter would return profile B's event here.
             Assert.assertTrue("Profile A's events query must not return another profile's events",
                     edges == null || edges.isEmpty());
+        }
+    }
+
+    /**
+     * A profile id is plain text. One that is written like a parameter reference must not be resolved as
+     * a reference when the profile scope is built: the scope would then be dropped from the query.
+     */
+    @Test
+    public void testProfileEventsStayScopedWhenTheProfileIdLooksLikeAParameterReference() throws Exception {
+        final String profileId = "parameter::f006-unset";
+        persistenceService.save(new Profile(profileId));
+        refreshPersistence(Profile.class);
+        try (CloseableHttpResponse response = postWithAuthType("graphql/security/profile-events-literal-id.json", AuthType.PUBLIC_KEY)) {
+            final ResponseContext context = ResponseContext.parse(response.getEntity());
+
+            Assert.assertEquals(200, response.getStatusLine().getStatusCode());
+            Assert.assertNotNull("The profile should be found", context.getValue("data.cdp.getProfile"));
+            final List<Map> edges = context.getValue("data.cdp.getProfile.cdp_events.edges");
+            Assert.assertTrue("The events query of this profile must not return another profile's events: " + edges,
+                    edges == null || edges.isEmpty());
+            final List<Map> lastEdges = context.getValue("data.cdp.getProfile.cdp_lastEvents.edges");
+            Assert.assertTrue("The last events query of this profile must not return another profile's events: " + lastEdges,
+                    lastEdges == null || lastEdges.isEmpty());
+        } finally {
+            persistenceService.remove(profileId, Profile.class);
         }
     }
 }

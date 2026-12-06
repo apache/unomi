@@ -1,0 +1,7 @@
+{
+  "operationName": "profileEventsLiteralId",
+  "variables": {
+    "profileID": { "id": "parameter::f006-unset", "client": { "id": "defaultClientId", "title": "Default ClientName" } }
+  },
+  "query": "query profileEventsLiteralId($profileID: CDP_ProfileIDInput!) {\n  cdp {\n    getProfile(profileID: $profileID) {\n      cdp_events {\n        edges {\n          node {\n            id\n          }\n        }\n      }\n      cdp_lastEvents {\n        edges {\n          node {\n            id\n          }\n        }\n      }\n    }\n  }\n}\n"
+}
