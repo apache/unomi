@@ -19,8 +19,10 @@ package org.apache.unomi.graphql.utils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.unomi.api.conditions.Condition;
 import org.apache.unomi.api.conditions.ConditionType;
+import org.apache.unomi.persistence.spi.conditions.ConditionContextHelper;
 
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -136,7 +138,26 @@ public class ConditionBuilder {
             parameters.forEach(condition::setParameter);
         }
 
+        condition.getParameterValues().values().forEach(ConditionBuilder::requirePlainValue);
+
         return condition;
+    }
+
+    /**
+     * The values given to this builder are plain values. Text written as a parameter reference or as a
+     * script is refused, because the query layer would resolve it instead of comparing with it. Nested
+     * conditions were checked when they were built.
+     */
+    private static void requirePlainValue(final Object value) {
+        if (value instanceof Collection) {
+            ((Collection<?>) value).forEach(ConditionBuilder::requirePlainValue);
+        } else if (value instanceof Map) {
+            ((Map<?, ?>) value).values().forEach(ConditionBuilder::requirePlainValue);
+        } else if (ConditionContextHelper.isParameterReference(value)) {
+            throw new IllegalArgumentException("Incorrect params: a value may not start with '"
+                    + ConditionContextHelper.PARAMETER_REFERENCE_PREFIX + "' or '"
+                    + ConditionContextHelper.SCRIPT_EXPRESSION_PREFIX + "'");
+        }
     }
 
 }
