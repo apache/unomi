@@ -26,6 +26,7 @@ import org.apache.unomi.api.services.EventService;
 import org.apache.unomi.persistence.spi.PersistenceService;
 import org.apache.unomi.tracing.api.RequestTracer;
 import org.apache.unomi.tracing.api.TracerService;
+import org.apache.unomi.persistence.spi.conditions.ConditionContextHelper;
 
 import javax.xml.bind.DatatypeConverter;
 import java.time.Duration;
@@ -83,14 +84,14 @@ public class SetEventOccurenceCountAction implements ActionExecutor {
             Condition c = new Condition(definitionsService.getConditionType("eventPropertyCondition"));
             c.setParameter("propertyName", "profileId");
             c.setParameter("comparisonOperator", "equals");
-            c.setParameter("propertyValue", event.getProfileId());
+            c.setParameter("propertyValue", ConditionContextHelper.plainValue(event.getProfileId()));
             conditions.add(c);
 
             // may be current event is already persisted and indexed, in that case we filter it from the count to increment it manually at the end
             Condition eventIdFilter = new Condition(definitionsService.getConditionType("eventPropertyCondition"));
             eventIdFilter.setParameter("propertyName", "itemId");
             eventIdFilter.setParameter("comparisonOperator", "notEquals");
-            eventIdFilter.setParameter("propertyValue", event.getItemId());
+            eventIdFilter.setParameter("propertyValue", ConditionContextHelper.plainValue(event.getItemId()));
             conditions.add(eventIdFilter);
 
             Integer numberOfDays = (Integer) pastEventCondition.getParameter("numberOfDays");

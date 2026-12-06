@@ -33,6 +33,7 @@ import org.apache.unomi.persistence.spi.aggregate.TermsAggregate;
 import org.apache.unomi.services.common.security.IPValidationUtils;
 import org.apache.unomi.tracing.api.RequestTracer;
 import org.apache.unomi.tracing.api.TracerService;
+import org.apache.unomi.persistence.spi.conditions.ConditionContextHelper;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.ServiceReference;
 import org.slf4j.Logger;
@@ -443,7 +444,7 @@ public class EventServiceImpl implements EventService {
 
         Condition condition = new Condition(definitionsService.getConditionType("eventPropertyCondition"));
         condition.setParameter("propertyName", "sessionId");
-        condition.setParameter("propertyValue", sessionId);
+        condition.setParameter("propertyValue", ConditionContextHelper.plainValue(sessionId));
         condition.setParameter("comparisonOperator", "equals");
         conditions.add(condition);
 
@@ -453,7 +454,7 @@ public class EventServiceImpl implements EventService {
         for (String eventType : eventTypes) {
             Condition subCondition = new Condition(definitionsService.getConditionType("eventPropertyCondition"));
             subCondition.setParameter("propertyName", "eventType");
-            subCondition.setParameter("propertyValue", eventType);
+            subCondition.setParameter("propertyValue", ConditionContextHelper.plainValue(eventType));
             subCondition.setParameter("comparisonOperator", "equals");
             subConditions.add(subCondition);
         }
@@ -515,29 +516,29 @@ public class EventServiceImpl implements EventService {
         Condition profileIdCondition = new Condition(definitionsService.getConditionType("eventPropertyCondition"));
         if (session) {
             profileIdCondition.setParameter("propertyName", "sessionId");
-            profileIdCondition.setParameter("propertyValue", event.getSessionId());
+            profileIdCondition.setParameter("propertyValue", ConditionContextHelper.plainValue(event.getSessionId()));
         } else {
             profileIdCondition.setParameter("propertyName", "profileId");
-            profileIdCondition.setParameter("propertyValue", event.getProfileId());
+            profileIdCondition.setParameter("propertyValue", ConditionContextHelper.plainValue(event.getProfileId()));
         }
         profileIdCondition.setParameter("comparisonOperator", "equals");
         conditions.add(profileIdCondition);
 
         Condition condition = new Condition(definitionsService.getConditionType("eventPropertyCondition"));
         condition.setParameter("propertyName", "eventType");
-        condition.setParameter("propertyValue", event.getEventType());
+        condition.setParameter("propertyValue", ConditionContextHelper.plainValue(event.getEventType()));
         condition.setParameter("comparisonOperator", "equals");
         conditions.add(condition);
 
         condition = new Condition(definitionsService.getConditionType("eventPropertyCondition"));
         condition.setParameter("propertyName", "target.itemId");
-        condition.setParameter("propertyValue", event.getTarget().getItemId());
+        condition.setParameter("propertyValue", ConditionContextHelper.plainValue(event.getTarget().getItemId()));
         condition.setParameter("comparisonOperator", "equals");
         conditions.add(condition);
 
         condition = new Condition(definitionsService.getConditionType("eventPropertyCondition"));
         condition.setParameter("propertyName", "target.itemType");
-        condition.setParameter("propertyValue", event.getTarget().getItemType());
+        condition.setParameter("propertyValue", ConditionContextHelper.plainValue(event.getTarget().getItemType()));
         condition.setParameter("comparisonOperator", "equals");
         conditions.add(condition);
 
@@ -573,7 +574,7 @@ public class EventServiceImpl implements EventService {
         profileCondition.setConditionType(definitionsService.getConditionType("eventPropertyCondition"));
         profileCondition.setParameter("propertyName", "profileId");
         profileCondition.setParameter("comparisonOperator", "equals");
-        profileCondition.setParameter("propertyValue", profileId);
+        profileCondition.setParameter("propertyValue", ConditionContextHelper.plainValue(profileId));
 
         persistenceService.removeByQuery(profileCondition,Event.class);
     }

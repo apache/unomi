@@ -20,6 +20,7 @@ import org.apache.unomi.api.Item;
 import org.apache.unomi.api.conditions.Condition;
 import org.apache.unomi.api.tenants.AuditService;
 import org.apache.unomi.persistence.spi.PersistenceService;
+import org.apache.unomi.persistence.spi.conditions.ConditionContextHelper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -93,7 +94,7 @@ public class AuditServiceImpl implements AuditService {
         condition.setConditionTypeId("propertyCondition");
         condition.setParameter("propertyName", propertyName);
         condition.setParameter("comparisonOperator", operator);
-        condition.setParameter("propertyValue", value);
+        condition.setParameter("propertyValue", ConditionContextHelper.plainValue(value));
         return condition;
     }
 

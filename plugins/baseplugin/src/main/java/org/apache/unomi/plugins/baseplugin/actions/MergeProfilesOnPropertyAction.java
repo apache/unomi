@@ -36,6 +36,7 @@ import org.apache.unomi.api.tasks.TaskExecutor;
 import org.apache.unomi.tracing.api.TracerService;
 import org.apache.unomi.tracing.api.RequestTracer;
 import org.apache.unomi.api.services.ExecutionContextManager;
+import org.apache.unomi.persistence.spi.conditions.ConditionContextHelper;
 
 import javax.security.auth.Subject;
 import java.util.*;
@@ -244,7 +245,7 @@ public class MergeProfilesOnPropertyAction implements ActionExecutor {
         Condition propertyCondition = new Condition(definitionsService.getConditionType("profilePropertyCondition"));
         propertyCondition.setParameter("comparisonOperator", "equals");
         propertyCondition.setParameter("propertyName", "systemProperties." + mergeProfilePropertyName);
-        propertyCondition.setParameter("propertyValue", mergeProfilePropertyValue);
+        propertyCondition.setParameter("propertyValue", ConditionContextHelper.plainValue(mergeProfilePropertyValue));
 
         return persistenceService.query(propertyCondition, "properties.firstVisit", Profile.class, 0, maxProfilesInOneMerge).getList();
     }
@@ -281,7 +282,7 @@ public class MergeProfilesOnPropertyAction implements ActionExecutor {
                                 Condition profileIdsCondition = new Condition(definitionsService.getConditionType("eventPropertyCondition"));
                                 profileIdsCondition.setParameter("propertyName","profileId");
                                 profileIdsCondition.setParameter("comparisonOperator","in");
-                                profileIdsCondition.setParameter("propertyValues", profilesIds);
+                                profileIdsCondition.setParameter("propertyValues", ConditionContextHelper.plainValue(profilesIds));
 
                                 String[] scripts = new String[]{"updateProfileId"};
                                 Map<String, Object>[] scriptParams = new Map[]{Collections.singletonMap("profileId", masterProfile)};

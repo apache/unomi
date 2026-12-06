@@ -709,6 +709,22 @@ public class ConditionContextHelper {
     }
 
     /**
+     * Returns the given value when it is a plain value, one that holds no parameter reference and no
+     * script expression. Use it for a value that a query compares as it is, such as an identifier.
+     *
+     * @param value the value to check, which may be a collection or a map of values
+     * @param <T> the type of the value
+     * @return the value
+     * @throws IllegalArgumentException when the value is not a plain value
+     */
+    public static <T> T plainValue(T value) {
+        if (hasContextualParameter(value)) {
+            throw new IllegalArgumentException("The value is not a plain value");
+        }
+        return value;
+    }
+
+    /**
      * Checks if a value is a parameter reference or script expression that
      * needs to be resolved later.
      *

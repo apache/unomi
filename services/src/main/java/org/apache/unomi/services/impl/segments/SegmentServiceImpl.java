@@ -42,6 +42,7 @@ import org.apache.unomi.services.common.cache.AbstractMultiTypeCachingService;
 import org.apache.unomi.services.impl.scheduler.SchedulerServiceImpl;
 import org.apache.unomi.tracing.api.RequestTracer;
 import org.apache.unomi.tracing.api.TracerService;
+import org.apache.unomi.persistence.spi.conditions.ConditionContextHelper;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.BundleEvent;
 import org.slf4j.Logger;
@@ -316,7 +317,7 @@ public class SegmentServiceImpl extends AbstractMultiTypeCachingService implemen
         Condition scopeCheck = new Condition(definitionsService.getConditionType("sessionPropertyCondition"));
         scopeCheck.setParameter("propertyName", "metadata.scope");
         scopeCheck.setParameter("comparisonOperator", "equals");
-        scopeCheck.setParameter("propertyValue", scope);
+        scopeCheck.setParameter("propertyValue", ConditionContextHelper.plainValue(scope));
 
         Condition combined = new Condition(definitionsService.getConditionType("booleanCondition"));
         combined.setParameter("operator", "and");
@@ -483,7 +484,7 @@ public class SegmentServiceImpl extends AbstractMultiTypeCachingService implemen
                 if (referencedSegmentIds.isEmpty()) {
                     return null;
                 } else {
-                    condition.setParameter("segments", referencedSegmentIds);
+                    condition.setParameter("segments", ConditionContextHelper.plainValue(referencedSegmentIds));
                 }
             }
         }
@@ -554,7 +555,7 @@ public class SegmentServiceImpl extends AbstractMultiTypeCachingService implemen
             segmentCondition.setConditionType(definitionsService.getConditionType("profilePropertyCondition"));
             segmentCondition.setParameter("propertyName", "segments");
             segmentCondition.setParameter("comparisonOperator", "equals");
-            segmentCondition.setParameter("propertyValue", segmentId);
+            segmentCondition.setParameter("propertyValue", ConditionContextHelper.plainValue(segmentId));
             updateProfilesSegment(segmentCondition, segmentId, false, false);
 
             // update impacted segments
@@ -611,7 +612,7 @@ public class SegmentServiceImpl extends AbstractMultiTypeCachingService implemen
         Condition segmentCondition = new Condition(definitionsService.getConditionType("profilePropertyCondition"));
         segmentCondition.setParameter("propertyName", "segments");
         segmentCondition.setParameter("comparisonOperator", "equals");
-        segmentCondition.setParameter("propertyValue", segmentID);
+        segmentCondition.setParameter("propertyValue", ConditionContextHelper.plainValue(segmentID));
 
         return persistenceService.query(segmentCondition, sortBy, Profile.class, offset, size);
     }
@@ -624,7 +625,7 @@ public class SegmentServiceImpl extends AbstractMultiTypeCachingService implemen
         Condition segmentCondition = new Condition(definitionsService.getConditionType("profilePropertyCondition"));
         segmentCondition.setParameter("propertyName", "segments");
         segmentCondition.setParameter("comparisonOperator", "equals");
-        segmentCondition.setParameter("propertyValue", segmentID);
+        segmentCondition.setParameter("propertyValue", ConditionContextHelper.plainValue(segmentID));
 
         return persistenceService.queryCount(segmentCondition, Profile.ITEM_TYPE);
     }
@@ -1349,7 +1350,7 @@ public class SegmentServiceImpl extends AbstractMultiTypeCachingService implemen
         segmentCondition.setConditionType(definitionsService.getConditionType("profilePropertyCondition"));
         segmentCondition.setParameter("propertyName", "segments");
         segmentCondition.setParameter("comparisonOperator", "equals");
-        segmentCondition.setParameter("propertyValue", segmentId);
+        segmentCondition.setParameter("propertyValue", ConditionContextHelper.plainValue(segmentId));
 
         if (segment.getMetadata().isEnabled()) {
 

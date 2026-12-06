@@ -63,6 +63,38 @@ public class ConditionContextHelperTest {
     // ========== Simple Parameter Reference Tests ==========
 
     @Test
+    public void plainValueReturnsAValueThatHoldsNoReference() {
+        assertEquals("profile-1", ConditionContextHelper.plainValue("profile-1"));
+        assertEquals("a parameter::b", ConditionContextHelper.plainValue("a parameter::b"));
+        assertEquals(Arrays.asList("one", "two"), ConditionContextHelper.plainValue(Arrays.asList("one", "two")));
+        assertEquals(Integer.valueOf(3), ConditionContextHelper.plainValue(3));
+        assertNull(ConditionContextHelper.plainValue(null));
+    }
+
+    @Test
+    public void plainValueRefusesAReferenceOrAScript() {
+        assertThrows(IllegalArgumentException.class, () -> ConditionContextHelper.plainValue("parameter::unset"));
+        assertThrows(IllegalArgumentException.class, () -> ConditionContextHelper.plainValue("script::unset"));
+        assertThrows(IllegalArgumentException.class,
+                () -> ConditionContextHelper.plainValue(Arrays.asList("one", "parameter::unset")));
+        assertThrows(IllegalArgumentException.class,
+                () -> ConditionContextHelper.plainValue(Collections.singletonMap("key", "script::unset")));
+    }
+
+    @Test
+    public void plainValueLooksInsideNestedConditions() {
+        Condition nested = new Condition();
+        nested.setParameter("propertyValue", "parameter::unset");
+        Condition root = new Condition();
+        root.setParameter("subConditions", Collections.singletonList(nested));
+
+        assertThrows(IllegalArgumentException.class, () -> ConditionContextHelper.plainValue(root));
+
+        nested.setParameter("propertyValue", "profile-1");
+        assertSame(root, ConditionContextHelper.plainValue(root));
+    }
+
+    @Test
     public void testSimpleParameterReference() {
         context.put("param1", "value1");
         String value = ConditionContextHelper.PARAMETER_REFERENCE_PREFIX + "param1";
