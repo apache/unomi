@@ -606,13 +606,53 @@ public class TenantIT extends BaseIT {
         tenant = tenantService.createTenant("valid_tenant_123", Collections.emptyMap());
         Assert.assertNotNull("Should create tenant with valid ID containing underscores", tenant);
         Assert.assertEquals("Tenant ID should match requested ID", "valid_tenant_123", tenant.getItemId());
-        tenantService.deleteTenant(tenant.getItemId());
+        try {
+            // An ID that is an existing tenant's ID followed by an underscore is refused, and so is the reverse.
+            try {
+                tenantService.createTenant("valid_tenant_123_eu", Collections.emptyMap());
+                Assert.fail("Should reject an ID that extends an existing tenant ID across an underscore");
+            } catch (IllegalArgumentException e) {
+                // Expected
+            }
+            try {
+                tenantService.createTenant("valid_tenant", Collections.emptyMap());
+                Assert.fail("Should reject an ID that an existing tenant ID extends across an underscore");
+            } catch (IllegalArgumentException e) {
+                // Expected
+            }
+        } finally {
+            tenantService.deleteTenant(tenant.getItemId());
+        }
 
         // Test valid tenant ID with mix of hyphens and underscores
         tenant = tenantService.createTenant("valid-tenant_123", Collections.emptyMap());
         Assert.assertNotNull("Should create tenant with valid ID containing both hyphens and underscores", tenant);
         Assert.assertEquals("Tenant ID should match requested ID", "valid-tenant_123", tenant.getItemId());
         tenantService.deleteTenant(tenant.getItemId());
+    }
+
+    @Test
+    public void testLoadByIdReturnsOnlyItemsOfTheCallingTenant() {
+        // "loadcheck" asking for item "eu_p1" and "loadcheck_eu" asking for item "p1" build the same document ID.
+        final String shortTenantId = "loadcheck";
+        final String longTenantId = "loadcheck_eu";
+        executionContextManager.executeAsTenant(longTenantId, () -> {
+            persistenceService.save(new Profile("p1"));
+        });
+        try {
+            Profile own = executionContextManager.executeAsTenant(longTenantId,
+                    () -> persistenceService.load("p1", Profile.class));
+            Assert.assertNotNull("A tenant should load its own item", own);
+            Assert.assertEquals(longTenantId, own.getTenantId());
+
+            Profile other = executionContextManager.executeAsTenant(shortTenantId,
+                    () -> persistenceService.load("eu_p1", Profile.class));
+            Assert.assertNull("A tenant should not load another tenant's item through an overlapping ID", other);
+        } finally {
+            executionContextManager.executeAsTenant(longTenantId, () -> {
+                persistenceService.remove("p1", Profile.class);
+            });
+        }
     }
 
     @Test
