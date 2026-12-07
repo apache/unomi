@@ -154,7 +154,7 @@ Before Unomi 3 could move to Karaf 4.3+, two recurring blockers appeared in JIRA
 . *Karaf Cellar* — https://issues.apache.org/jira/browse/KARAF-7526[KARAF-7526] / Cellar 4.2.1 not compatible with Karaf 4.3 (https://issues.apache.org/jira/browse/UNOMI-526[UNOMI-526], https://issues.apache.org/jira/browse/UNOMI-829[UNOMI-829]). Resolved by https://issues.apache.org/jira/browse/UNOMI-877[UNOMI-877] (PersistenceService-based clustering).
 . *CXF OSGi* — https://issues.apache.org/jira/browse/CXF-8593[CXF-8593] blocked Jackson/CXF/Karaf alignment on the 4.3 line. Unomi 3 landed on Karaf 4.4 with *CXF 3.6.x* pinned in `feature.xml` (https://issues.apache.org/jira/browse/UNOMI-899[UNOMI-899]).
 
-https://issues.apache.org/jira/browse/UNOMI-876[UNOMI-876] documents a critical decision repeated in JIRA comments: *CXF 4.x removes OSGi support* and is unsuitable for Karaf. Target CXF 3.6.5+ (Unomi currently pins 3.6.8), not CXF 4.
+https://issues.apache.org/jira/browse/UNOMI-876[UNOMI-876] documents a critical decision repeated in JIRA comments: *CXF 4.x removes OSGi support* and is unsuitable for Karaf. Target CXF 3.6.5+ (Unomi currently pins 3.6.13), not CXF 4.
 
 ===== UNOMI-876 planned vs shipped
 
@@ -206,7 +206,7 @@ https://issues.apache.org/jira/browse/UNOMI-901[UNOMI-901] acceptance criteria: 
 
 JIRA comment (decoupling option): if JDK 17 + Karaf upgrade is too heavy for a *2.x* maintenance branch, Elastic's ES 8 Java API client (Java 8+) can talk to ES 9 clusters as an interim step — but *Karaf upgrades belong on Unomi 3*, not 2.x.
 
-For Unomi 3 platform work, treat ES client, IT Docker tag, and compose files as one atomic bump (<<_upgrade_elasticsearch,Elasticsearch>>).
+The Java client can move without the server image (<<_upgrade_elasticsearch,Elasticsearch>>, <<_upgrade_opensearch,OpenSearch>>). Persistence supports Elasticsearch 9 and OpenSearch 3. See https://issues.apache.org/jira/browse/UNOMI-1079[UNOMI-1079].
 
 ===== Dependency upgrade strategy (UNOMI-829)
 

@@ -47,6 +47,8 @@ up you can check that the Unomi services are available by visiting http://localh
 
 If you want to run it without docker-compose you should then make sure you setup the following environments properly.
 
+Elasticsearch persistence supports Elasticsearch 9. OpenSearch persistence supports OpenSearch 3. The commands below use one release of each major version. The Java clients do not have to use the same version number as these images.
+
 For ElasticSearch:
 
 ```bash

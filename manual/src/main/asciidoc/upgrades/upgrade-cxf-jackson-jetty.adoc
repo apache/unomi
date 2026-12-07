@@ -26,12 +26,12 @@ This guide covers libraries that *cascade from Karaf* but are *owned by Unomi* f
 | Property | Value | Primary consumers
 
 | `cxf.version`
-| 3.6.8
+| 3.6.13
 | `kar/.../feature.xml`, `rest/`, `bom/pom.xml`, OpenAPI/Swagger
 
 | `jackson.version`
-| 2.18.3
-| `bom/pom.xml`, `kar/.../feature.xml` (pinned features + extra modules)
+| 2.22.4
+| `bom/pom.xml`, `kar/.../feature.xml` (extra modules), URIs in `package/.../etc/org.apache.karaf.features.xml`
 
 | `jetty.version`
 | 9.4.58.v20250814
@@ -51,8 +51,8 @@ IMPORTANT: `${jetty.version}` must match the Jetty bundles shipped by the Pax We
 | Explicit repo + versioned feature in `feature.xml` (UNOMI-876, UNOMI-899)
 
 | Jackson
-| `specs` features (`jackson`, `jackson-jaxrs`) — multiple versions on 4.4.11+
-| Pin `<feature version="${jackson.version}">` — never unversioned (PR3 lesson)
+| CXF's `cxf-jackson` feature installs Jackson. Karaf `specs` also has `jackson` features
+| `etc/org.apache.karaf.features.xml` replaces the CXF bundles and blocks the Karaf features (UNOMI-992, UNOMI-1072)
 
 | Jetty
 | Pax Web bundles (runtime)
@@ -73,22 +73,22 @@ skinparam componentStyle uml2
 
 package "Runtime (OSGi inside Karaf)" {
   [Pax Web Jetty bundles]
-  [Karaf jackson features]
+  [CXF cxf-jackson bundles]
   [CXF JAX-RS from apache-cxf repo]
   [pax-logging-log4j2]
 }
 
 package "Build / verify (Maven)" {
   [(jetty.version) compile deps]
-  [(jackson.version) in feature.xml]
+  [(jackson.version) in features.xml URIs]
   [(cxf.version) feature + bom]
   [(log4j.version) fragment compile]
 }
 
-note right of [Karaf jackson features]
-  4.4.11+ may expose multiple
-  jackson feature versions —
-  always pin version attribute
+note right of [CXF cxf-jackson bundles]
+  Replaced through
+  etc/org.apache.karaf.features.xml.
+  Karaf jackson features are blocked
 end note
 
 note right of [CXF JAX-RS from apache-cxf repo]
@@ -97,7 +97,7 @@ note right of [CXF JAX-RS from apache-cxf repo]
 end note
 
 [(jetty.version) compile deps] ..> [Pax Web Jetty bundles] : must match bundle version
-[(jackson.version) in feature.xml] --> [Karaf jackson features]
+[(jackson.version) in features.xml URIs] --> [CXF cxf-jackson bundles]
 [(cxf.version) feature + bom] --> [CXF JAX-RS from apache-cxf repo]
 @enduml
 ----
@@ -125,33 +125,34 @@ end note
 
 ===== Jackson upgrade
 
-*Risk:* Karaf 4.4.11+ ships *multiple* `jackson` feature versions (e.g. 2.18.3 and 2.21.2). An unversioned `<feature>jackson</feature>` may resolve to the newest, while Unomi still installs datatype/jaxb modules at `${jackson.version}` — causing mixed Jackson on the OSGi classpath.
+*Risk:* two sources can install Jackson: CXF's `cxf-jackson` feature and Karaf's own `jackson` features. Two versions on the OSGi classpath break JSON handling.
 
-*Required pattern* in `kar/src/main/feature/feature.xml`:
+*Pattern:* CXF's `cxf-jackson` feature is the one Jackson install. `package/src/main/resources/etc/org.apache.karaf.features.xml` replaces the bundles of that feature with the Unomi version and blocks Karaf's `jackson` and `jackson-jaxrs` features. `kar/src/main/feature/feature.xml` adds the two extra modules:
 
 [source,xml]
 ----
-<feature version="${jackson.version}">jackson</feature>
-<feature version="${jackson.version}">jackson-jaxrs</feature>
 <bundle>mvn:com.fasterxml.jackson.datatype/jackson-datatype-jsr310/${jackson.version}</bundle>
 <bundle>mvn:com.fasterxml.jackson.module/jackson-module-jaxb-annotations/${jackson.version}</bundle>
 ----
 
+The replacement URIs in `org.apache.karaf.features.xml` are written out in full. Maven does not fill them in.
+
 *Procedure:*
 
-. Check which `jackson` feature versions exist for your `${karaf.version}`:
+. Find the Jackson version that the CXF features install:
 
 [source,bash]
 ----
-curl -sL "https://repo1.maven.org/maven2/org/apache/karaf/features/specs/${KARAF_VERSION}/specs-${KARAF_VERSION}-features.xml" \
-  | rg 'feature name="jackson"'
+curl -sL "https://repo1.maven.org/maven2/org/apache/cxf/karaf/apache-cxf/${CXF_VERSION}/apache-cxf-${CXF_VERSION}-features.xml" \
+  | rg 'com.fasterxml.jackson'
 ----
 
-. Set `${jackson.version}` to a version that exists in Karaf *specs* (not necessarily the highest).
+. Set `${jackson.version}` in the root `pom.xml`. Keep the same minor version as CXF.
+. In `org.apache.karaf.features.xml`, set each `originalUri` to the version CXF installs and each `replacement` to the value of `${jackson.version}`. Check each `originalUri` against the CXF features file.
 . Bump `bom/pom.xml` managed Jackson artifacts if needed.
 . Do **not** embed Jackson in WABs or persistence bundles — `scope=provided` (UNOMI-491, UNOMI-876).
 
-*Major Karaf migration note:* UNOMI-876 initially listed every Jackson JAR in `feature.xml`; UNOMI-899 moved to Karaf features *with* version pins. Do not revert to unversioned features.
+*History:* UNOMI-876 listed every Jackson JAR in `feature.xml`. UNOMI-899 moved to Karaf's `jackson` features with version pins. UNOMI-992 moved to the Jackson that CXF installs. UNOMI-1072 added the replacements.
 
 ===== Jetty alignment after Karaf bump
 

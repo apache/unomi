@@ -168,9 +168,9 @@ cloud "External search engines" <<external>> {
 @enduml
 ----
 
-===== Current version pins (Unomi 4.0.0)
+===== Current version pins (Unomi 4.0.x)
 
-Unomi 3.0.0 through 3.1.0 shipped Karaf 4.4.8 and Elasticsearch 9.1.3, with no OpenSearch module. The table is the 4.0.0 release. `opensearch.rest.client.version` is the REST client library and is not the cluster version.
+Unomi 3.0.0 through 3.1.0 shipped Karaf 4.4 and Elasticsearch 9, with no OpenSearch module. The table is the current 4.0 line. Client library versions and search server versions do not have to match. Elasticsearch persistence supports Elasticsearch 9, from 9.0.3. OpenSearch persistence supports OpenSearch 3.
 
 [cols="1,1,2", options="header"]
 |===
@@ -190,7 +190,7 @@ Unomi 3.0.0 through 3.1.0 shipped Karaf 4.4.8 and Elasticsearch 9.1.3, with no O
 
 | `jackson.version`
 | 2.22.4
-| `pom.xml`, `bom/pom.xml`, `kar/.../feature.xml`, `package/.../etc/org.apache.karaf.features.xml`
+| `pom.xml`, `bom/pom.xml`, `kar/.../feature.xml`. Also written in the URIs of `package/.../etc/org.apache.karaf.features.xml`
 
 | `jetty.version`
 | 9.4.58.v20250814
@@ -198,26 +198,30 @@ Unomi 3.0.0 through 3.1.0 shipped Karaf 4.4.8 and Elasticsearch 9.1.3, with no O
 
 | `elasticsearch.version`
 | 9.4.3
-| `pom.xml`, `bom/pom.xml`, Docker ES compose files
+| Server image in Docker examples, and the Elasticsearch test framework. Support is Elasticsearch 9.
+
+| `elasticsearch.client.version`
+| 9.5.7
+| `pom.xml`, `bom/pom.xml`. Java API client and its HTTP layer.
 
 | `elasticsearch.test.version`
 | 9.4.3
-| `pom.xml`, IT Docker ES image in `itests/pom.xml`
+| `pom.xml`, IT Docker ES image in `itests/pom.xml`. One Elasticsearch 9 image.
 
 | `opensearch.version`
 | 3.7.0
-| `pom.xml`, `bom/pom.xml`, OS Docker compose, IT OS image
+| Server image in Docker examples and the IT OpenSearch image. Support is OpenSearch 3.
 
 | `opensearch.rest.client.version`
-| 3.9.0
-| `pom.xml` (REST client library; the cluster pin stays `opensearch.version` 3.7.0)
+| 3.11.0
+| `pom.xml`, `bom/pom.xml`. OpenSearch Java client.
 
 | `log4j.version`
 | 2.24.0
 | `pom.xml` (compile-time for fragments; runtime from pax-logging)
 |===
 
-IMPORTANT: Maven client version, IT Docker image, and `docker/` compose tags must match for each search engine. Verify with `docker pull` before opening a pull request.
+IMPORTANT: The Java client and the search server do not have to use the same version. Elasticsearch persistence supports Elasticsearch 9. OpenSearch persistence supports OpenSearch 3. `elasticsearch.test.version` and `opensearch.version` are the images the tests run. Verify a new server image with `docker pull` before changing it.
 
 IMPORTANT: `${log4j.version}`, `${jackson.version}`, and `${jetty.version}` are *Unomi Maven pins*. Runtime versions for logging and HTTP come from Karaf/pax-logging/Pax Web — reconcile after every Karaf bump.
 
@@ -312,7 +316,7 @@ Split platform work into focused commits when possible:
 | Karaf 4.4.12
 | Shipped pin in Unomi 4.0.0. Unomi 3.0.0 through 3.1.0 stayed on 4.4.8.
 
-| UNOMI-1072 | —
+| UNOMI-1072 | `5fd74f847`
 | Karaf 4.4.13
 | Patch bump on the 4.4 line. Jackson moves to 2.22.4 on CXF's install. Pax Web / Jetty unchanged.
 |===
