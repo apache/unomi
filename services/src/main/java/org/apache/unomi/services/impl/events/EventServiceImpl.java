@@ -511,6 +511,14 @@ public class EventServiceImpl implements EventService {
     }
 
     public boolean hasEventAlreadyBeenRaised(Event event, boolean session) {
+        // A lookup needs plain values. Without one, a rule that runs once does not run for this event.
+        if (ConditionContextHelper.hasContextualParameter(Arrays.asList(
+                session ? event.getSessionId() : event.getProfileId(), event.getEventType(),
+                event.getTarget().getItemId(), event.getTarget().getItemType()))) {
+            LOGGER.warn("Event of type {} holds a value that is not a plain value, it is handled as already raised",
+                    event.getEventType() != null ? event.getEventType().replaceAll("[\\r\\n]", "_") : null);
+            return true;
+        }
         List<Condition> conditions = new ArrayList<Condition>();
 
         Condition profileIdCondition = new Condition(definitionsService.getConditionType("eventPropertyCondition"));

@@ -512,6 +512,35 @@ public class EventServiceImplTest {
         assertNull(persistenceService.load(event2.getItemId(), Event.class), "Profile events should be removed (profileId=test-profile)");
     }
 
+    @Test
+    public void testRemoveProfileEvents_RefusesAnIdentifierThatIsNotAPlainValue() {
+        Event event = createTestEvent();
+        event.setProfileId("test-profile");
+        persistenceService.save(event);
+
+        assertThrows(IllegalArgumentException.class, () -> eventService.removeProfileEvents("parameter::unset"));
+
+        assertNotNull(persistenceService.load(event.getItemId(), Event.class), "The event of another profile should still be there");
+    }
+
+    @Test
+    public void testHasEventAlreadyBeenRaised_WithTargetThatIsNotAPlainValue() {
+        Event event = createTestEvent();
+        TestItem target = new TestItem();
+        target.setItemId("targetId");
+        target.setItemType("parameter::unset");
+        event.setTarget(target);
+
+        assertTrue(eventService.hasEventAlreadyBeenRaised(event, true), "The event should be handled as already raised for the session");
+        assertTrue(eventService.hasEventAlreadyBeenRaised(event, false), "The event should be handled as already raised for the profile");
+    }
+
+    @Test
+    public void testSearchEvents_RefusesASessionIdentifierThatIsNotAPlainValue() {
+        assertThrows(IllegalArgumentException.class,
+                () -> eventService.searchEvents("parameter::unset", new String[]{"view"}, null, 0, 10, null));
+    }
+
     // ========= Event Service Lifecycle Tests =========
 
     @Test

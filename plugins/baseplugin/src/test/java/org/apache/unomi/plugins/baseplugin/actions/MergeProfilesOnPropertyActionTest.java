@@ -45,6 +45,7 @@ import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -218,6 +219,18 @@ public class MergeProfilesOnPropertyActionTest {
         assertEquals(EventService.PROFILE_UPDATED + EventService.SESSION_UPDATED, changes);
         assertEquals("other", event.getProfile().getItemId());
         verify(profileService).mergeProfiles(eq(other), any());
+    }
+
+    @Test
+    public void mergeValueThatIsNotAPlainValue_isRefusedBeforeAnyLookup() {
+        Profile caller = new Profile("caller");
+        Event event = new Event("login", null, caller, "systemscope", null, null, null, new Date(), true);
+        Action action = mergeAction("parameter::unset");
+
+        assertThrows(IllegalArgumentException.class, () -> actionExecutor.execute(action, event));
+
+        verify(persistenceService, never()).query(any(), anyString(), eq(Profile.class), anyInt(), anyInt());
+        verify(profileService, never()).mergeProfiles(any(), any());
     }
 
     private static Action mergeAction(String mergeValue) {
