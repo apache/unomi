@@ -133,6 +133,9 @@ public interface EventService {
 
     /**
      * Checks whether an equivalent event was already raised for the session or profile.
+     * The session or profile identifier, the event type and the identifier and type of the event target
+     * are compared as plain values. When one of them is not a plain value, because it starts with
+     * {@code parameter::} or {@code script::}, the event is handled as already raised.
      *
      * @param event event to check
      * @param session {@code true} to check the session history, {@code false} for the profile history

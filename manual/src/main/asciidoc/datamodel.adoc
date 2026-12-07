@@ -1034,9 +1034,9 @@ Inherits all the fields from: <<MetadataItem>>
 
 | raiseEventOnlyOnce | Boolean | If true, the rule will only be executed once for a given event.
 
-| raiseEventOnlyOnceForProfile | Boolean | If true, the rule will only be executed once for a given profile and a matching event. Warning: this functionality has a performance impact since it looks up past events.
+| raiseEventOnlyOnceForProfile | Boolean | If true, the rule will only be executed once for a given profile and a matching event. Warning: this functionality has a performance impact since it looks up past events. The lookup compares the event type and the identifier and type of the event target as plain values. When one of them is not a plain value, because it starts with `parameter::` or `script::`, the event is handled as already raised and the rule does not run for it.
 
-| raiseEventOnlyOnceForSession | Boolean | If true, the rule will only be executed once for a given session and a matching event. Warning: this functionality has a performance impact since it looks up past events.
+| raiseEventOnlyOnceForSession | Boolean | If true, the rule will only be executed once for a given session and a matching event. Warning: this functionality has a performance impact since it looks up past events. The lookup compares the event type and the identifier and type of the event target as plain values. When one of them is not a plain value, because it starts with `parameter::` or `script::`, the event is handled as already raised and the rule does not run for it.
 
 | priority | Integer | The priority for the rule. The lower the priority value the higher the effective priority (they are sorted by ascending order of priority)
 
