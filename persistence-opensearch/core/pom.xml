@@ -196,6 +196,10 @@
                             org.glassfish.hk2.osgiresourcelocator;resolution:=optional,
                             org.ietf.jgss;resolution:=optional,
                             org.reactivestreams;resolution:=optional,
+                            <!-- OpenSearch Java client 3.11 streaming bulk. The sync transport does not load these. -->
+                            org.apache.hc.core5.reactive;resolution:=optional,
+                            org.opensearch.client.http;resolution:=optional,
+                            reactor.core.publisher;resolution:=optional,
                             reactor.blockhound.*;resolution:=optional,
                             software.amazon.awssdk.*;resolution:=optional,
                             sun.misc;resolution:=optional,
