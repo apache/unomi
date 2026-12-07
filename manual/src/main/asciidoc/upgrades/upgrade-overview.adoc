@@ -181,16 +181,16 @@ Unomi 3.0.0 through 3.1.0 shipped Karaf 4.4.8 and Elasticsearch 9.1.3, with no O
 | Root `pom.xml`, `package/pom.xml` (`javase`)
 
 | `karaf.version`
-| 4.4.12
+| 4.4.13
 | `pom.xml`, `setenv.sh`, `itests/pom.xml`, `*/karaf-kar/pom.xml`
 
 | `cxf.version`
-| 3.6.8
+| 3.6.13
 | `pom.xml`, `bom/pom.xml`, `kar/.../feature.xml`
 
 | `jackson.version`
-| 2.18.10
-| `pom.xml`, `bom/pom.xml`, `kar/.../feature.xml`
+| 2.22.4
+| `pom.xml`, `bom/pom.xml`, `kar/.../feature.xml`, `package/.../etc/org.apache.karaf.features.xml`
 
 | `jetty.version`
 | 9.4.58.v20250814
@@ -311,6 +311,10 @@ Split platform work into focused commits when possible:
 | UNOMI-988 | `68aec95a4`
 | Karaf 4.4.12
 | Shipped pin in Unomi 4.0.0. Unomi 3.0.0 through 3.1.0 stayed on 4.4.8.
+
+| UNOMI-1072 | —
+| Karaf 4.4.13
+| Patch bump on the 4.4 line. Jackson moves to 2.22.4 on CXF's install. Pax Web / Jetty unchanged.
 |===
 
 ===== Pre-merge checklist

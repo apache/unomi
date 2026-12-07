@@ -390,7 +390,7 @@ This is only needed if you didn't use the generated package. Also, this is the p
 environment if you intend to re-deploy the context server KAR iteratively.
 
 Additional requirements:
-* Apache Karaf 4.4.x (Unomi 4.0.0 ships with 4.4.12; Unomi 3.0.0 through 3.1.0 shipped 4.4.8), Java 17+ — http://karaf.apache.org[http://karaf.apache.org]
+* Apache Karaf 4.4.x (Unomi 4.0.0 shipped 4.4.12; current 4.0.x pin is 4.4.13; Unomi 3.0.0 through 3.1.0 shipped 4.4.8), Java 17+ — http://karaf.apache.org[http://karaf.apache.org]
 
 Before deploying, make sure that you have Apache Karaf properly installed. Depending of your usage, you may also have to increase the
  memory size by adjusting the following environment values in the bin/setenv(.bat)

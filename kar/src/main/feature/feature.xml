@@ -46,7 +46,9 @@
         <bundle>mvn:org.apache.httpcomponents/httpcore-osgi/${httpcore-osgi.version}</bundle>
         <bundle>mvn:org.apache.httpcomponents/httpclient-osgi/${httpclient-osgi.version}</bundle>
         <bundle>mvn:javax.validation/validation-api/${javax-validation.version}</bundle>
-        <!-- The cxf-jackson feature installs Jackson. These Jackson bundles are in no feature. -->
+        <!-- CXF's cxf-jackson feature is the one Jackson install. etc/org.apache.karaf.features.xml
+             replaces its 2.22.3 bundles with ${jackson.version} and blocks Karaf's jackson features.
+             These extra bundles are in no feature. -->
         <bundle>mvn:com.fasterxml.jackson.datatype/jackson-datatype-jsr310/${jackson.version}</bundle>
         <bundle>mvn:com.fasterxml.jackson.module/jackson-module-jaxb-annotations/${jackson.version}</bundle>
 
