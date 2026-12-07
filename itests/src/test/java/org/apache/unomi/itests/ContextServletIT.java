@@ -551,6 +551,9 @@ public class ContextServletIT extends BaseIT {
     public void testScorePersonalizationStrategy_Interests() throws Exception {
         // Test request before adding interests to current profile.
         HttpPost request = new HttpPost(getFullUrl(CONTEXT_URL));
+        // The body binds profileId, which a public caller may no longer supply, so the request
+        // authenticates as a trusted third-party server to keep the bound profile.
+        request.addHeader(THIRD_PARTY_HEADER_NAME, UNOMI_KEY);
         request.setEntity(new StringEntity(getValidatedBundleJSON("personalization-score-interests.json", null), ContentType.APPLICATION_JSON));
         TestUtils.RequestResponse response = TestUtils.executeContextJSONRequest(request);
         ContextResponse contextResponse = response.getContextResponse();
@@ -569,6 +572,7 @@ public class ContextServletIT extends BaseIT {
 
         // check results of the perso now
         request = new HttpPost(getFullUrl(CONTEXT_URL));
+        request.addHeader(THIRD_PARTY_HEADER_NAME, UNOMI_KEY);
         request.setEntity(new StringEntity(getValidatedBundleJSON("personalization-score-interests.json", null), ContentType.APPLICATION_JSON));
         response = TestUtils.executeContextJSONRequest(request);
         contextResponse = response.getContextResponse();
@@ -606,6 +610,7 @@ public class ContextServletIT extends BaseIT {
 
         // re test now that profiles has interests
         request = new HttpPost(getFullUrl(CONTEXT_URL));
+        request.addHeader(THIRD_PARTY_HEADER_NAME, UNOMI_KEY);
         request.setEntity(new StringEntity(getValidatedBundleJSON("personalization-score-interests.json", null), ContentType.APPLICATION_JSON));
         response = TestUtils.executeContextJSONRequest(request);
         contextResponse = response.getContextResponse();
@@ -831,6 +836,9 @@ public class ContextServletIT extends BaseIT {
         // Test normal personalization should not have control group info in response
 
         HttpPost request = new HttpPost(getFullUrl(CONTEXT_URL));
+        // The body binds profileId and sessionId, which a public caller may no longer supply, so the
+        // request authenticates as a trusted third-party server to keep the bound profile and session.
+        request.addHeader(THIRD_PARTY_HEADER_NAME, UNOMI_KEY);
         if (controlGroupConfig != null) {
             request.setEntity(new StringEntity(getValidatedBundleJSON("personalization-control-group.json", controlGroupConfig), ContentType.APPLICATION_JSON));
         } else {
@@ -887,6 +895,10 @@ public class ContextServletIT extends BaseIT {
         contextRequest.setProfileId(profile.getItemId());
         contextRequest.setSessionId(sessionId);
         HttpPost request = new HttpPost(getFullUrl(CONTEXT_URL));
+        // The body binds profileId, which a public caller may no longer supply, so the request
+        // authenticates as a trusted third-party server to keep the bound profile. The same request
+        // object carries the header on every reuse below.
+        request.addHeader(THIRD_PARTY_HEADER_NAME, UNOMI_KEY);
         request.setEntity(new StringEntity(objectMapper.writeValueAsString(contextRequest), ContentType.APPLICATION_JSON));
         assertEquals(TestUtils.executeContextJSONRequest(request, sessionId).getContextResponse().getProfileProperties().get("customProperty"), ("concealedValue"));
         // set the property as concealed
