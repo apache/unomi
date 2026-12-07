@@ -37,7 +37,7 @@ Client migration is tracked in https://issues.apache.org/jira/browse/UNOMI-901[U
 | Root `pom.xml`, IT Docker image in `itests/pom.xml`. Same server image as `elasticsearch.version`.
 |===
 
-Persistence supports **Elasticsearch 9**. The client version does not have to match that server. Change `docker/README.md`, `docker/src/main/docker/docker-compose-*.yml`, and `itests/docker-compose-snapshot-analysis.yml` only when the server image changes.
+Persistence supports **Elasticsearch 9**, from 9.0.3. The client version does not have to match that server. Change `docker/README.md`, `docker/src/main/docker/docker-compose-*.yml`, and `itests/docker-compose-snapshot-analysis.yml` only when the server image changes.
 
 Image tag example: `docker.elastic.co/elasticsearch/elasticsearch:9.4.3`.
 

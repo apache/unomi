@@ -41,7 +41,7 @@ Apache Unomi 3.0 supports the following search engine versions:
 Apache Unomi 3.0 includes an upgrade of the underlying Karaf framework:
 
 - **Previous Version**: Karaf 4.2.15 (Unomi 2.x)
-- **New Version**: Karaf 4.4.8 (Unomi 3.0.0 through 3.1.0). Unomi 4.0.0 moves this pin to 4.4.12.
+- **New Version**: Karaf 4.4.8 (Unomi 3.0.0 through 3.1.0). Unomi 4.0.0 moves this pin to 4.4.12; later 4.0.x builds use 4.4.13.
 
 This upgrade brings improved stability and support for the latest dependencies.
 

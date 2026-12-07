@@ -390,7 +390,7 @@ This is only needed if you didn't use the generated package. Also, this is the p
 environment if you intend to re-deploy the context server KAR iteratively.
 
 Additional requirements:
-* Apache Karaf 4.4.x (Unomi 4.0.0 ships with 4.4.12; Unomi 3.0.0 through 3.1.0 shipped 4.4.8), Java 17+ — http://karaf.apache.org[http://karaf.apache.org]
+* Apache Karaf 4.4.x (Unomi 4.0.0 shipped 4.4.12; current 4.0.x pin is 4.4.13; Unomi 3.0.0 through 3.1.0 shipped 4.4.8), Java 17+ — http://karaf.apache.org[http://karaf.apache.org]
 
 Before deploying, make sure that you have Apache Karaf properly installed. Depending of your usage, you may also have to increase the
  memory size by adjusting the following environment values in the bin/setenv(.bat)
@@ -411,7 +411,7 @@ Install the WAR support and CXF into Karaf by doing the following in the Karaf c
    feature:install unomi-distribution-elasticsearch
 ----
 
-`VERSION` is the Unomi version you are installing. That feature pulls CXF 3.6.8. For OpenSearch, install `unomi-distribution-opensearch` instead. There is no feature named `unomi-kar`. Create the default tenant before calling `/cxs/cluster`; until that tenant exists the call reports that the admin tenant is missing.
+`VERSION` is the Unomi version you are installing. That feature pulls CXF 3.6.13. For OpenSearch, install `unomi-distribution-opensearch` instead. There is no feature named `unomi-kar`. Create the default tenant before calling `/cxs/cluster`; until that tenant exists the call reports that the admin tenant is missing.
 
 Create a new $MY_KARAF_HOME/etc/org.apache.cxf.osgi.cfg file and put the following property inside :
 

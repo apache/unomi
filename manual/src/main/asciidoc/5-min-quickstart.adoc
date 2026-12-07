@@ -157,7 +157,7 @@ Try accessing https://localhost:9443/cxs/cluster with username/password: `karaf`
 
 1) Install JDK 17 and make sure you set the JAVA_HOME variable (see our <<_jdk_compatibility,Getting Started>> guide for more information on JDK compatibility)
 
-2) Download Elasticsearch 9 from https://www.elastic.co/downloads/elasticsearch[https://www.elastic.co/downloads/elasticsearch]. Elasticsearch persistence supports Elasticsearch 9. The examples in this guide use 9.4.3, which is one Elasticsearch 9 release.
+2) Download Elasticsearch 9 from https://www.elastic.co/downloads/elasticsearch[https://www.elastic.co/downloads/elasticsearch]. Elasticsearch persistence supports Elasticsearch 9, from 9.0.3. The examples in this guide use 9.4.3, which is one Elasticsearch 9 release.
 
 3) Uncompress it and change the `config/elasticsearch.yml` to include the following config :
 

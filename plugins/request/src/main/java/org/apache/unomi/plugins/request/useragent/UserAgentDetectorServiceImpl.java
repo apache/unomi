@@ -48,12 +48,6 @@ public class UserAgentDetectorServiceImpl {
             }
         }
 
-        // Use custom cache for jdk8 compatibility
-        if (getCurrentJVMMajorVersion() < 11) {
-            LOGGER.info("Use JVM 8 compliant version of the agent analyzer caching");
-            userAgentAnalyzerBuilder.useJava8CompatibleCaching();
-        }
-
         this.userAgentAnalyzer = userAgentAnalyzerBuilder.withCache(10000)
                 .withField(nl.basjes.parse.useragent.UserAgent.OPERATING_SYSTEM_CLASS)
                 .withField(nl.basjes.parse.useragent.UserAgent.OPERATING_SYSTEM_NAME)
@@ -65,17 +59,6 @@ public class UserAgentDetectorServiceImpl {
                 .build();
         this.userAgentAnalyzer.initializeMatchers();
         LOGGER.info("UserAgentDetector service initialized.");
-    }
-
-    private int getCurrentJVMMajorVersion() {
-        String[] versionElements = System.getProperty("java.version").split("\\.");
-        int discard = Integer.parseInt(versionElements[0]);
-        // Versions prior to 10 are named 1.x
-        if (discard == 1) {
-            return Integer.parseInt(versionElements[1]);
-        } else {
-            return discard;
-        }
     }
 
     public void preDestroy() {

@@ -8,9 +8,12 @@ updates:
       - dependency-name: "org.apache.commons:commons-email"
         versions:
           - "> 1.3.3"
-      # The CXF features install their own Jackson. A CXF bump needs the matching
-      # jackson.version in the same change (3.6.13 installs Jackson 2.22.3).
+      # The CXF features install their own Jackson. Unomi replaces those bundles through the
+      # URIs written in package/src/main/resources/etc/org.apache.karaf.features.xml.
+      # A CXF or jackson.version bump must update those URIs in the same change.
       - dependency-name: "org.apache.cxf*"
+      # elasticsearch.version is the server image used by tests, not a library version.
+      - dependency-name: "org.elasticsearch.test:framework"
       # Salesforce connector CometD/Jetty stack refresh is tracked in UNOMI-989.
       - dependency-name: "org.cometd.java:*"
         update-types:

@@ -16,7 +16,7 @@
 
 Apache Unomi 4.0 keeps the runtime that shipped in Unomi 3.0 and continued through 3.1.0 (Java 17, Karaf 4.4, the Elasticsearch 9 Java API client, and persistence-based clustering) and adds operator-focused features for multi-tenant production deployments.
 
-Unomi 4.0.0 moves the Karaf pin from 4.4.8 to **4.4.12**. Elasticsearch persistence supports **Elasticsearch 9**. OpenSearch persistence supports **OpenSearch 3** and is new in 4.0. The Elasticsearch Java client is **9.5.7**. The OpenSearch Java client is **3.11.0**. Those client versions do not have to match the search server.
+Unomi 4.0.0 moves the Karaf pin from 4.4.8 to **4.4.12**. Later 4.0.x builds move it to **4.4.13**. Elasticsearch persistence supports **Elasticsearch 9**, from 9.0.3. OpenSearch persistence supports **OpenSearch 3** and is new in 4.0. Later 4.0.x builds use the Elasticsearch Java client **9.5.7** and the OpenSearch Java client **3.11.0**. Those client versions do not have to match the search server.
 
 ==== Multi-tenancy and API keys
 
@@ -139,7 +139,7 @@ Unomi 3.0 requires **Java 17** or later. Java 11 is no longer supported.
 
 ==== Karaf 4.4
 
-Karaf was upgraded from 4.2.15 to **4.4.8**. Unomi 3.0.0, 3.0.1, and 3.1.0 all ship 4.4.8. Unomi 4.0.0 moves the pin to 4.4.12.
+Karaf was upgraded from 4.2.15 to **4.4.8**. Unomi 3.0.0, 3.0.1, and 3.1.0 all ship 4.4.8. Unomi 4.0.0 moves the pin to 4.4.12; later 4.0.x builds use 4.4.13.
 
 ==== Elasticsearch 9 Java API client
 
