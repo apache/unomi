@@ -266,11 +266,11 @@
                         </Import-Package>
                         <Export-Package>
                             org.apache.unomi.persistence.elasticsearch;version="${project.version}",
-                            co.elastic.clients.elasticsearch;version="${elasticsearch.version}",
-                            co.elastic.clients.elasticsearch._types.query_dsl.Query;version="${elasticsearch.version}",
-                            co.elastic.clients.elasticsearch._types.query_dsl;version="${elasticsearch.version}",
-                            co.elastic.clients.util;version="${elasticsearch.version}",
-                            co.elastic.clients.elasticsearch._types;version="${elasticsearch.version}"
+                            co.elastic.clients.elasticsearch;version="${elasticsearch.client.version}",
+                            co.elastic.clients.elasticsearch._types.query_dsl.Query;version="${elasticsearch.client.version}",
+                            co.elastic.clients.elasticsearch._types.query_dsl;version="${elasticsearch.client.version}",
+                            co.elastic.clients.util;version="${elasticsearch.client.version}",
+                            co.elastic.clients.elasticsearch._types;version="${elasticsearch.client.version}"
                         </Export-Package>
                         <Embed-Dependency>
                             !groupId=org.apache.logging.log4j;artifactId=*,

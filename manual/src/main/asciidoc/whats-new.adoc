@@ -16,7 +16,7 @@
 
 Apache Unomi 4.0 keeps the runtime that shipped in Unomi 3.0 and continued through 3.1.0 (Java 17, Karaf 4.4, the Elasticsearch 9 Java API client, and persistence-based clustering) and adds operator-focused features for multi-tenant production deployments.
 
-Unomi 4.0.0 moves the pins on that runtime from Karaf 4.4.8 and Elasticsearch 9.1.3 to **Karaf 4.4.12** and **Elasticsearch 9.4.3**. OpenSearch **3.7.0** is new in 4.0. The Elasticsearch persistence service still accepts 9.0.3 or later; 9.4.3 is the tested pin.
+Unomi 4.0.0 moves the Karaf pin from 4.4.8 to **4.4.12**. Later 4.0.x builds move it to **4.4.13**. Elasticsearch persistence supports **Elasticsearch 9**, from 9.0.3. OpenSearch persistence supports **OpenSearch 3** and is new in 4.0. Later 4.0.x builds use the Elasticsearch Java client **9.5.7** and the OpenSearch Java client **3.11.0**. Those client versions do not have to match the search server.
 
 ==== Multi-tenancy and API keys
 
@@ -94,7 +94,7 @@ Invalid parameters are rejected before they reach runtime evaluation.
 === What's new in Apache Unomi 3.1
 
 Apache Unomi 3.1 changes the configuration of GraphQL subscriptions, of the scripting allow list, and of the `matchesRegex` operator.
-The runtime pins stay those of Unomi 3.0: Java 17, Karaf 4.4.8, and Elasticsearch 9.1.3. There is no OpenSearch module.
+The runtime stays that of Unomi 3.0: Java 17, Karaf 4.4, and Elasticsearch 9. There is no OpenSearch module.
 Read this section before you upgrade from Apache Unomi 3.0.
 
 ==== GraphQL subscription credentials
@@ -139,11 +139,11 @@ Unomi 3.0 requires **Java 17** or later. Java 11 is no longer supported.
 
 ==== Karaf 4.4
 
-Karaf was upgraded from 4.2.15 to **4.4.8**. Unomi 3.0.0, 3.0.1, and 3.1.0 all ship 4.4.8. Unomi 4.0.0 moves the pin to 4.4.12.
+Karaf was upgraded from 4.2.15 to **4.4.8**. Unomi 3.0.0, 3.0.1, and 3.1.0 all ship 4.4.8. Unomi 4.0.0 moves the pin to 4.4.12; later 4.0.x builds use 4.4.13.
 
 ==== Elasticsearch 9 Java API client
 
-The legacy Elasticsearch REST high-level client was replaced by the official **Elasticsearch 9** Java API client. Unomi 3.0.0 through 3.1.0 pin **Elasticsearch 9.1.3**. Unomi 2.0 through 2.7 pin Elasticsearch 7.4.2. OpenSearch is not part of the 3.x line.
+The legacy Elasticsearch REST high-level client was replaced by the official **Elasticsearch 9** Java API client. Unomi 3 uses Elasticsearch 9. Unomi 2 uses Elasticsearch 7. OpenSearch is not part of the 3.x line.
 
 * Client reference: https://www.elastic.co/docs/reference/elasticsearch/clients/java
 * Data migration from Elasticsearch 7: <<_migrate_from_elasticsearch_7_to_elasticsearch_9,Migrate from Elasticsearch 7 to Elasticsearch 9>>

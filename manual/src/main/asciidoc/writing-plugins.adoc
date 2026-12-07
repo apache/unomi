@@ -631,6 +631,8 @@ Scenario walkthroughs that use samples: <<_samples,Samples>>.
 
 ===== Integration testing with Docker
 
+Elasticsearch persistence supports Elasticsearch 9. OpenSearch persistence supports OpenSearch 3. The images below are one release of each.
+
 [source,yaml]
 ----
 services:

@@ -25,7 +25,7 @@ Use the official OpenSearch documentation for how to copy cluster data; tooling 
 ===== Prerequisites
 
 * Apache Unomi already running against Elasticsearch (typically Elasticsearch 9.x for Unomi 3.x)
-* A target OpenSearch cluster at the version Unomi expects (see `opensearch.version` in the Unomi root POM; currently **3.7.0**)
+* A target OpenSearch cluster on OpenSearch **3**
 * Network path between the clusters (or shared snapshot storage, depending on the method you choose)
 * Backup of the Elasticsearch indices, and a staging rehearsal before production
 * Plan a write freeze (stop or quiesce Unomi) for the final cutover so source and target do not diverge

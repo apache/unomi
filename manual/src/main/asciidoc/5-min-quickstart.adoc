@@ -29,7 +29,7 @@ Create a `docker-compose.yml` file. You can choose between Elasticsearch or Open
 
 ==== Option 1: Using Elasticsearch
 
-Elasticsearch 8 and later enables security and HTTPS unless you turn them off. The Unomi image
+Elasticsearch persistence supports Elasticsearch 9. This example uses 9.4.3, which is one Elasticsearch 9 release. Elasticsearch 8 and later enables security and HTTPS unless you turn them off. The Unomi image
 checks the cluster over plain HTTP and does not send Elasticsearch credentials, so this quick start
 disables Elasticsearch security. `UNOMI_AUTO_START=true` is required for the published `4.0.0` image:
 without it, Karaf starts and the Unomi features stay stopped.
@@ -64,7 +64,7 @@ services:
 
 ==== Option 2: Using OpenSearch
 
-Set `UNOMI_AUTO_START=true` here as well. The published `4.0.0` image does not start the Unomi
+OpenSearch persistence supports OpenSearch 3. This example uses 3.7.0, which is one OpenSearch 3 release. Set `UNOMI_AUTO_START=true` here as well. The published `4.0.0` image does not start the Unomi
 features unless that variable is exactly `true`.
 
 [source,yaml]
@@ -157,7 +157,7 @@ Try accessing https://localhost:9443/cxs/cluster with username/password: `karaf`
 
 1) Install JDK 17 and make sure you set the JAVA_HOME variable (see our <<_jdk_compatibility,Getting Started>> guide for more information on JDK compatibility)
 
-2) Download Elasticsearch here : https://www.elastic.co/downloads/past-releases/elasticsearch-9-4-3 (please *make sure* you use the proper version : 9.4.3)
+2) Download Elasticsearch 9 from https://www.elastic.co/downloads/elasticsearch[https://www.elastic.co/downloads/elasticsearch]. Elasticsearch persistence supports Elasticsearch 9, from 9.0.3. The examples in this guide use 9.4.3, which is one Elasticsearch 9 release.
 
 3) Uncompress it and change the `config/elasticsearch.yml` to include the following config :
 
@@ -176,7 +176,7 @@ Elasticsearch 9 enables security and HTTPS by default. Unomi connects over HTTP 
 
 1) Install JDK 17 as described above
 
-2) Download OpenSearch here: https://opensearch.org/downloads.html (please *make sure* you use version **3.7.0**, matching `opensearch.version` in the Unomi root POM)
+2) Download OpenSearch 3 from https://opensearch.org/downloads.html[https://opensearch.org/downloads.html]. OpenSearch persistence supports OpenSearch 3. The examples in this guide use 3.7.0, which is one OpenSearch 3 release.
 
 3) Uncompress it and change the `config/opensearch.yml` to include the following config:
 

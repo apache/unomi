@@ -123,6 +123,13 @@
             <groupId>org.opensearch.client</groupId>
             <artifactId>opensearch-java</artifactId>
         </dependency>
+        <!-- Compile-only. OpenSearch Java client 3.11 exposes a streaming bulk type that
+             implements Publisher. The bundle is already installed by the Karaf feature. -->
+        <dependency>
+            <groupId>org.reactivestreams</groupId>
+            <artifactId>reactive-streams</artifactId>
+            <scope>provided</scope>
+        </dependency>
 
         <dependency>
             <groupId>org.slf4j</groupId>
@@ -189,6 +196,9 @@
                             org.glassfish.hk2.osgiresourcelocator;resolution:=optional,
                             org.ietf.jgss;resolution:=optional,
                             org.reactivestreams;resolution:=optional,
+                            <!-- OpenSearch Java client 3.11 streaming bulk. Unomi does not use that code path. -->
+                            org.apache.hc.core5.reactive;resolution:=optional,
+                            reactor.core.publisher;resolution:=optional,
                             reactor.blockhound.*;resolution:=optional,
                             software.amazon.awssdk.*;resolution:=optional,
                             sun.misc;resolution:=optional,
@@ -198,8 +208,8 @@
                             *
                         </Import-Package>
                         <Export-Package>
-                            org.opensearch.*;version="${opensearch.version}",
-                            org.opensearch.index.query.*;version="${opensearch.version}",
+                            org.opensearch.*;version="${opensearch.rest.client.version}",
+                            org.opensearch.index.query.*;version="${opensearch.rest.client.version}",
                             org.apache.unomi.persistence.opensearch;version="${project.version}"
                         </Export-Package>
                         <Embed-Dependency>

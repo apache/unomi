@@ -101,9 +101,7 @@
                     <instructions>
                         <!--
                             _noee is used to avoid BND to set JAVAEE requirement to Java 11
-                            (due to Yauaa internal dependency: "Caffeine" being a Java 11 library),
-                            We explicitly know the differences between Java 8 and Java 11,
-                            and they are already handled in the implementation
+                            (due to Yauaa internal dependency: "Caffeine" being a Java 11 library).
                         -->
                         <_noee>true</_noee>
                         <Embed-Dependency>*;scope=compile|runtime</Embed-Dependency>
