@@ -196,8 +196,11 @@
                             org.glassfish.hk2.osgiresourcelocator;resolution:=optional,
                             org.ietf.jgss;resolution:=optional,
                             org.reactivestreams;resolution:=optional,
-                            <!-- OpenSearch Java client 3.11 streaming bulk. Unomi does not use that code path. -->
+                            <!-- OpenSearch Java client 3.11 streaming requests. Unomi does not use that code path,
+                                 and no installed bundle provides these three packages, so they must all
+                                 be optional or the bundle cannot start. -->
                             org.apache.hc.core5.reactive;resolution:=optional,
+                            org.opensearch.client.http;resolution:=optional,
                             reactor.core.publisher;resolution:=optional,
                             reactor.blockhound.*;resolution:=optional,
                             software.amazon.awssdk.*;resolution:=optional,
