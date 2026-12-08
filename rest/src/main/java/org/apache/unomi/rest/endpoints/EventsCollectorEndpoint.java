@@ -23,7 +23,9 @@ import org.apache.unomi.api.Event;
 import org.apache.unomi.api.EventsCollectorRequest;
 import org.apache.unomi.rest.exception.InvalidRequestException;
 import org.apache.unomi.rest.models.EventCollectorResponse;
+import org.apache.unomi.rest.service.RequestIdentifierValidator;
 import org.apache.unomi.rest.service.RestServiceUtils;
+import org.apache.unomi.schema.api.SchemaService;
 import org.apache.unomi.utils.EventsRequestContext;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
@@ -39,7 +41,7 @@ import java.util.List;
 
 @Produces(MediaType.APPLICATION_JSON + ";charset=UTF-8")
 @Consumes(MediaType.APPLICATION_JSON)
-@CrossOriginResourceSharing(allowAllOrigins = true, allowCredentials = true)
+@CrossOriginResourceSharing(allowAllOrigins = true, allowCredentials = false)
 @Path("/")
 @Component(service = EventsCollectorEndpoint.class, property = "osgi.jaxrs.resource=true")
 public class EventsCollectorEndpoint {
@@ -47,6 +49,9 @@ public class EventsCollectorEndpoint {
     public static final String SYSTEMSCOPE = "systemscope";
     @Reference
     private RestServiceUtils restServiceUtils;
+
+    @Reference
+    private SchemaService schemaService;
 
     @Context
     HttpServletRequest request;
@@ -85,6 +90,7 @@ public class EventsCollectorEndpoint {
         String sessionId = eventsCollectorRequest.getSessionId();
         if (sessionId == null) {
             sessionId = request.getParameter("sessionId");
+            RequestIdentifierValidator.requireValidSessionId(schemaService, sessionId);
         }
 
         String profileId = eventsCollectorRequest.getProfileId();
