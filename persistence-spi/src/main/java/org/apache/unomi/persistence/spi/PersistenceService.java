@@ -711,6 +711,9 @@ public interface PersistenceService {
 
     /**
      * Refreshes persistence engine indices when required by the backend.
+     * <p>
+     * A backend that holds writes in a batch sends them first, so that the refresh also covers
+     * them: once this method returns, everything written before the call can be found by a search.
      */
     void refresh();
 
