@@ -103,6 +103,9 @@ public class JSONSchemaIT extends BaseIT {
     @After
     public void tearDown() throws InterruptedException {
         removeItems(JsonSchemaWrapper.class, Event.class, Scope.class);
+        // The schemas were removed from the index directly, so the schema service still has them in
+        // memory. Reload them now instead of waiting for the periodic reload of the service.
+        schemaService.refreshJSONSchemas();
         // ensure all schemas have been cleaned from schemaService.
         keepTrying("Should not find json schemas anymore",
                 () -> schemaService.getInstalledJsonSchemaIds(),

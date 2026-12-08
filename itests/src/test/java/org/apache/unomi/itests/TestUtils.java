@@ -158,9 +158,13 @@ public class TestUtils {
 		condition.setParameter("comparisonOperator", "equals");
 		condition.setParameter("propertyValue", itemType);
 
+		// A delete by query only removes what a search can see, so items saved just before this call
+		// must be made searchable first or they would survive the cleanup.
+		persistenceService.refreshIndex(clazz);
+
+		boolean success = true;
 		if (allTenants) {
 			List<Tenant> tenants = tenantService.getAllTenants();
-			boolean success = true;
 			// First remove from system tenant
 			Boolean systemResult = executionContextManager.executeAsTenant(TenantService.SYSTEM_TENANT, () ->
 				persistenceService.removeByQuery(condition, clazz));
@@ -171,10 +175,13 @@ public class TestUtils {
 					persistenceService.removeByQuery(condition, clazz));
 				success &= tenantResult;
 			}
-			return success;
 		} else {
-			return persistenceService.removeByQuery(condition, clazz);
+			success = persistenceService.removeByQuery(condition, clazz);
 		}
+		// Make the deletions visible to searches now. Without this, the verification that follows keeps
+		// counting the deleted items until the search engine refreshes the index on its own schedule.
+		persistenceService.refreshIndex(clazz);
+		return success;
 	}
 
 	private static <T extends Item> void verifyItemsRemoved(DefinitionsService definitionsService, PersistenceService persistenceService,

@@ -92,6 +92,26 @@ public abstract class AbstractMultiTypeCachingService extends AbstractContextAwa
     }
 
     /**
+     * Runs a direct write for an item type while refreshTypeCache() for that type is kept out.
+     * <p>
+     * Every write that changes persistence and the cache together must run through this method,
+     * with both changes inside {@code directWrite}. saveItem() and removeItem() already do; a service
+     * that writes on its own must call it too. See typeRefreshLocks for the full rationale.
+     *
+     * @param itemType the item type that is written
+     * @param directWrite the change to persistence and to the cache
+     */
+    protected void writeExcludingRefresh(String itemType, Runnable directWrite) {
+        Lock writeGuard = typeRefreshLock(itemType).readLock();
+        writeGuard.lock();
+        try {
+            directWrite.run();
+        } finally {
+            writeGuard.unlock();
+        }
+    }
+
+    /**
      * Map tracking which plugin/bundle contributed which items.
      * Key is the bundle ID, value is the list of items contributed by that bundle.
      */
@@ -1016,15 +1036,10 @@ public abstract class AbstractMultiTypeCachingService extends AbstractContextAwa
             }
         }
 
-        // Excludes a concurrent refreshTypeCache() for this item type: see typeRefreshLocks.
-        Lock writeGuard = typeRefreshLock(itemType).readLock();
-        writeGuard.lock();
-        try {
+        writeExcludingRefresh(itemType, () -> {
             persistenceService.save(item);
             cacheService.put(itemType, itemId, currentTenant, item);
-        } finally {
-            writeGuard.unlock();
-        }
+        });
     }
 
     /**
@@ -1037,16 +1052,11 @@ public abstract class AbstractMultiTypeCachingService extends AbstractContextAwa
      */
     protected <T extends Item & Serializable> void removeItem(String id, Class<T> itemClass, String itemType) {
         String currentTenant = contextManager.getCurrentContext().getTenantId();
-        // Excludes a concurrent refreshTypeCache() for this item type: see typeRefreshLocks.
-        Lock writeGuard = typeRefreshLock(itemType).readLock();
-        writeGuard.lock();
-        try {
+        writeExcludingRefresh(itemType, () -> {
             persistenceService.remove(id, itemClass);
             cacheService.remove(itemType, id, currentTenant, itemClass);
             onItemRemoved(id, itemType, currentTenant);
-        } finally {
-            writeGuard.unlock();
-        }
+        });
     }
 
     /**

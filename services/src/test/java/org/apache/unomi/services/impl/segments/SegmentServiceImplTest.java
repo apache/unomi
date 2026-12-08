@@ -63,8 +63,14 @@ import org.mockito.quality.Strictness;
 import org.osgi.framework.BundleContext;
 
 import java.io.IOException;
+import java.io.Serializable;
 import java.net.URL;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.eq;
@@ -74,7 +80,7 @@ import static org.mockito.Mockito.when;
 @MockitoSettings(strictness = Strictness.LENIENT)
 public class SegmentServiceImplTest {
 
-    private SegmentServiceImpl segmentService;
+    private ReloadHoldingSegmentService segmentService;
     private EventServiceImpl eventService;
     private TestTenantService tenantService;
     private PersistenceService persistenceService;
@@ -145,7 +151,7 @@ public class SegmentServiceImplTest {
         rulesService.setTracerService(tracerService);
 
         // Set up segment service
-        segmentService = new SegmentServiceImpl();
+        segmentService = new ReloadHoldingSegmentService();
         segmentService.setBundleContext(bundleContext);
         segmentService.setPersistenceService(persistenceService);
         segmentService.setDefinitionsService(definitionsService);
@@ -1448,6 +1454,125 @@ public class SegmentServiceImplTest {
             assertNotNull(afterNullSegment);
             return null;
         });
+    }
+
+    @Test
+    public void testScoringSavedDuringCacheReloadIsKept() throws Exception {
+        executionContextManager.executeAsTenant(TENANT_1, () -> {
+            segmentService.setScoringDefinition(createTestScoring("reload-scoring", "Before"));
+            return null;
+        });
+
+        writeDuringCacheReload(Scoring.ITEM_TYPE,
+                () -> segmentService.setScoringDefinition(createTestScoring("reload-scoring", "After")));
+
+        executionContextManager.executeAsTenant(TENANT_1, () -> {
+            assertEquals("After", segmentService.getScoringDefinition("reload-scoring").getMetadata().getName(),
+                    "The cache reload must not put back the scoring it read before the save");
+            return null;
+        });
+    }
+
+    @Test
+    public void testSegmentSavedDuringCacheReloadIsKept() throws Exception {
+        executionContextManager.executeAsTenant(TENANT_1, () -> {
+            segmentService.setSegmentDefinition(createTestSegment("reload-segment", "Before"));
+            return null;
+        });
+
+        writeDuringCacheReload(Segment.ITEM_TYPE,
+                () -> segmentService.setSegmentDefinition(createTestSegment("reload-segment", "After")));
+
+        executionContextManager.executeAsTenant(TENANT_1, () -> {
+            assertEquals("After", segmentService.getSegmentDefinition("reload-segment").getMetadata().getName(),
+                    "The cache reload must not put back the segment it read before the save");
+            return null;
+        });
+    }
+
+    @Test
+    public void testSegmentRemovedDuringCacheReloadStaysRemoved() throws Exception {
+        executionContextManager.executeAsTenant(TENANT_1, () -> {
+            segmentService.setSegmentDefinition(createTestSegment("reload-segment", "Before"));
+            return null;
+        });
+
+        writeDuringCacheReload(Segment.ITEM_TYPE, () -> segmentService.removeSegmentDefinition("reload-segment", false));
+
+        executionContextManager.executeAsTenant(TENANT_1, () -> {
+            assertNull(segmentService.getSegmentDefinition("reload-segment"),
+                    "The cache reload must not put back the segment it read before the removal");
+            return null;
+        });
+    }
+
+    /**
+     * Runs a write for {@link #TENANT_1} while a cache reload of the same item type is in progress.
+     * <p>
+     * The reload is held right after it has read the stored items. A write that did not wait for the
+     * reload would be undone when the reload continues with what it has read, so the write has to wait.
+     */
+    private void writeDuringCacheReload(String itemType, Runnable write) throws Exception {
+        CountDownLatch reloadHasRead = new CountDownLatch(1);
+        CountDownLatch resumeReload = new CountDownLatch(1);
+        segmentService.holdNextReload(new ReloadHold(itemType, TENANT_1, reloadHasRead, resumeReload));
+        try {
+            CompletableFuture<Void> reload = CompletableFuture.runAsync(() -> executionContextManager.executeAsSystem(() -> {
+                segmentService.reload(itemType);
+                return null;
+            }));
+            assertTrue(reloadHasRead.await(5, TimeUnit.SECONDS), "The reload should read the stored items");
+
+            CompletableFuture<Void> writing = CompletableFuture.runAsync(() -> executionContextManager.executeAsTenant(TENANT_1, () -> {
+                write.run();
+                return null;
+            }));
+            assertThrows(TimeoutException.class, () -> writing.get(500, TimeUnit.MILLISECONDS),
+                    "The write should wait for the reload in progress");
+
+            resumeReload.countDown();
+            reload.get(5, TimeUnit.SECONDS);
+            writing.get(5, TimeUnit.SECONDS);
+        } finally {
+            resumeReload.countDown();
+        }
+    }
+
+    /** Where to hold a cache reload, and the signals used to follow and resume it. */
+    private record ReloadHold(String itemType, String tenantId, CountDownLatch hasRead, CountDownLatch resume) {
+    }
+
+    /** A segment service whose cache reload can be held right after it has read the stored items. */
+    private static class ReloadHoldingSegmentService extends SegmentServiceImpl {
+        private final AtomicReference<ReloadHold> nextHold = new AtomicReference<>();
+
+        void holdNextReload(ReloadHold hold) {
+            nextHold.set(hold);
+        }
+
+        void reload(String itemType) {
+            for (CacheableTypeConfig<?> config : getTypeConfigs()) {
+                if (config.getItemType().equals(itemType)) {
+                    refreshTypeCache(config);
+                }
+            }
+        }
+
+        @Override
+        protected <T extends Serializable> List<T> loadItemsForTenant(String tenantId, CacheableTypeConfig<T> config) {
+            List<T> items = super.loadItemsForTenant(tenantId, config);
+            ReloadHold hold = nextHold.get();
+            if (hold != null && hold.itemType().equals(config.getItemType()) && hold.tenantId().equals(tenantId)
+                    && nextHold.compareAndSet(hold, null)) {
+                hold.hasRead().countDown();
+                try {
+                    hold.resume().await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return items;
+        }
     }
 }
 

@@ -115,6 +115,10 @@ public class ElasticSearchPersistenceServiceImpl implements PersistenceService, 
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ElasticSearchPersistenceServiceImpl.class.getName());
     private static final String ROLLOVER_LIFECYCLE_NAME = "unomi-rollover-policy";
+    /** Longest time a refresh waits for the batched writes it has just sent. */
+    private static final long BATCH_SEND_TIMEOUT_MS = 30_000;
+    /** Pause between two checks while a refresh waits for the batched writes it has just sent. */
+    private static final long BATCH_SEND_POLL_MS = 2;
 
     private volatile boolean shuttingDown = false;
     private boolean throwExceptions = false;
@@ -2665,6 +2669,7 @@ public class ElasticSearchPersistenceServiceImpl implements PersistenceService, 
         new InClassLoaderExecute<Boolean>(metricsService, this.getClass().getName() + ".refresh", this.bundleContext,
                 this.fatalIllegalStateErrors, throwExceptions) {
             protected Boolean execute(Object... args) {
+                sendBatchedWrites();
                 try {
                     esClient.indices().refresh(new RefreshRequest.Builder().build());
                 } catch (IOException e) {
@@ -2674,6 +2679,35 @@ public class ElasticSearchPersistenceServiceImpl implements PersistenceService, 
                 return true;
             }
         }.catchingExecuteInClassLoader(true);
+    }
+
+    /**
+     * Sends the writes that are still waiting in the batch, and waits until Elasticsearch has
+     * answered, so that a refresh that follows also covers them.
+     * <p>
+     * A write that Elasticsearch refuses because it is overloaded is put back in the batch and sent
+     * again later; this method does not wait for that second attempt.
+     */
+    private void sendBatchedWrites() {
+        BulkIngester<?> ingester = bulkIngester;
+        if (ingester == null) {
+            return;
+        }
+        ingester.flush();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(BATCH_SEND_TIMEOUT_MS);
+        while (ingester.pendingRequests() > 0) {
+            if (System.nanoTime() > deadline) {
+                LOGGER.warn("Batched writes were still being sent after {} ms, the refresh may not cover them",
+                        BATCH_SEND_TIMEOUT_MS);
+                return;
+            }
+            try {
+                Thread.sleep(BATCH_SEND_POLL_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
     }
 
     @Override public <T extends Item> void refreshIndex(Class<T> clazz, Date dateHint) {

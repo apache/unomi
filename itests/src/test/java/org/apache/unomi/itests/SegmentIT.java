@@ -646,7 +646,8 @@ public class SegmentIT extends BaseIT {
             Assert.fail("Unable to read past event because " + e.getMessage());
         }
         profileService.save(testEvent.getProfile());
-        refreshPersistence(Profile.class);
+        // The recalculation counts the events from the index, so the third event must be searchable too.
+        refreshPersistence(Event.class, Profile.class);
         // now recalculate the past event conditions
         segmentService.recalculatePastEventConditions();
         refreshPersistence(Profile.class);

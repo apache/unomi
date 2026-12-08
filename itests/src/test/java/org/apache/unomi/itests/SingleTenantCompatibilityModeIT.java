@@ -100,14 +100,8 @@ public class SingleTenantCompatibilityModeIT extends BaseIT {
         // Store original compatibility mode setting and default tenant ID
         originalV2Mode = restAuthenticationConfig.isSingleTenantCompatibilityModeEnabled();
 
-        // Configure single-tenant compatibility mode to use the BaseIT test tenant as default
-        Map<String, Object> v2Config = new HashMap<>();
-        v2Config.put("singletenantcompatibility.enabled", false); // Start in normal multi-tenant mode
-
-        updateConfiguration(null,
-                "org.apache.unomi.rest.authentication",
-                v2Config);
-
+        // Start in normal multi-tenant mode
+        setCompatibilityMode(false);
 
         // Create test profile
         Profile profile = new Profile(TEST_PROFILE_ID);
@@ -122,13 +116,8 @@ public class SingleTenantCompatibilityModeIT extends BaseIT {
     @After
     public void tearDown() throws InterruptedException, IOException {
         try {
-            // Restore original V2 mode setting and default tenant ID
-            Map<String, Object> originalConfig = new HashMap<>();
-            originalConfig.put("singletenantcompatibility.enabled", originalV2Mode);
-
-            updateConfiguration(null,
-                    "org.apache.unomi.rest.authentication",
-                    originalConfig);
+            // Restore original V2 mode setting
+            setCompatibilityMode(originalV2Mode);
         } catch (Exception e) {
             LOGGER.warn("Failed to restore original V2 mode setting", e);
         }
@@ -160,15 +149,7 @@ public class SingleTenantCompatibilityModeIT extends BaseIT {
 
         // STEP 2: Switch to single-tenant compatibility mode
         LOGGER.info("STEP 2: Switching to single-tenant compatibility mode");
-        updateConfiguration(null,
-                "org.apache.unomi.rest.authentication",
-                "singletenantcompatibility.enabled",
-                true);
-
-        // Wait for configuration to take effect
-        keepTrying("single-tenant compatibility mode not enabled in the required time",
-                () -> restAuthenticationConfig.isSingleTenantCompatibilityModeEnabled(),
-                enabled -> enabled, DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
+        setCompatibilityMode(true);
 
         // STEP 3: Test V2 mode - V2 requests should work, V3 requests should be rejected
         LOGGER.info("STEP 3: Testing single-tenant compatibility mode");
@@ -176,15 +157,7 @@ public class SingleTenantCompatibilityModeIT extends BaseIT {
 
         // STEP 4: Switch back to V3 mode
         LOGGER.info("STEP 4: Switching back to V3 mode");
-        updateConfiguration(null,
-                "org.apache.unomi.rest.authentication",
-                "singletenantcompatibility.enabled",
-                false);
-
-        // Wait for configuration to take effect
-        keepTrying("single-tenant compatibility mode not disabled in the required time",
-                () -> restAuthenticationConfig.isSingleTenantCompatibilityModeEnabled(),
-                enabled -> !enabled, DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
+        setCompatibilityMode(false);
 
         // STEP 5: Test V3 mode again - V2 requests should be rejected, V3 requests should work
         LOGGER.info("STEP 5: Testing V3 mode again");
@@ -316,14 +289,7 @@ public class SingleTenantCompatibilityModeIT extends BaseIT {
         LOGGER.info("Testing single-tenant compatibility mode with protected events");
 
         // Switch to single-tenant compatibility mode
-        updateConfiguration(null,
-                "org.apache.unomi.rest.authentication",
-                "singletenantcompatibility.enabled",
-                true);
-
-        keepTrying("single-tenant compatibility mode not enabled in the required time",
-                () -> restAuthenticationConfig.isSingleTenantCompatibilityModeEnabled(),
-                enabled -> enabled, DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
+        setCompatibilityMode(true);
 
         // Test protected event (login) without V2 third-party authentication - should be rejected
         Event loginEvent = new Event();
@@ -375,10 +341,7 @@ public class SingleTenantCompatibilityModeIT extends BaseIT {
     public void testCompatPeerCanChooseProfileIdAndSetEventItemId() throws Exception {
         LOGGER.info("Testing compat peer abilities: chooseProfileId and setEventId");
 
-        updateConfiguration(null, "org.apache.unomi.rest.authentication", "singletenantcompatibility.enabled", true);
-        keepTrying("single-tenant compatibility mode not enabled in the required time",
-                () -> restAuthenticationConfig.isSingleTenantCompatibilityModeEnabled(),
-                enabled -> enabled, DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
+        setCompatibilityMode(true);
 
         String chosenProfileId = "compat-peer-profile-" + UUID.randomUUID();
         String chosenEventId = "compat-peer-event-" + UUID.randomUUID();
@@ -429,10 +392,7 @@ public class SingleTenantCompatibilityModeIT extends BaseIT {
     public void testV2CompatibilityProtectedEventNegativeCases() throws Exception {
         LOGGER.info("Testing single-tenant compatibility mode - protected event negative cases");
 
-        updateConfiguration(null, "org.apache.unomi.rest.authentication", "singletenantcompatibility.enabled", true);
-        keepTrying("single-tenant compatibility mode not enabled in the required time",
-                () -> restAuthenticationConfig.isSingleTenantCompatibilityModeEnabled(),
-                enabled -> enabled, DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
+        setCompatibilityMode(true);
 
         Event loginEvent = new Event();
         loginEvent.setEventType("login");
@@ -460,10 +420,8 @@ public class SingleTenantCompatibilityModeIT extends BaseIT {
             wrongIpConfig.put("thirdparty.testprovider.key", testProviderKey);
             wrongIpConfig.put("thirdparty.testprovider.ipAddresses", "10.0.0.1");
             wrongIpConfig.put("thirdparty.testprovider.allowedEvents", "login,updateProperties");
-            updateConfiguration(null, "org.apache.unomi.thirdparty", wrongIpConfig);
-            keepTrying("Third-party wrong-IP config not applied",
-                    () -> v2ThirdPartyConfigService.getProviderKey("testprovider"),
-                    testProviderKey::equals, DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
+            updateConfigurationAndWait(THIRDPARTY_PID, wrongIpConfig, "Third-party wrong-IP config not applied",
+                    () -> testProviderKey.equals(v2ThirdPartyConfigService.getProviderKey("testprovider")));
 
             request = new HttpPost(getFullUrl(CONTEXT_URL));
             request.addHeader(UNOMI_PEER_HEADER, testProviderKey);
@@ -479,10 +437,8 @@ public class SingleTenantCompatibilityModeIT extends BaseIT {
             limitedEventsConfig.put("thirdparty.limitedprovider.key", limitedKey);
             limitedEventsConfig.put("thirdparty.limitedprovider.ipAddresses", "127.0.0.1,::1");
             limitedEventsConfig.put("thirdparty.limitedprovider.allowedEvents", "updateProperties");
-            updateConfiguration(null, "org.apache.unomi.thirdparty", limitedEventsConfig);
-            keepTrying("Third-party limited-events config not applied",
-                    () -> v2ThirdPartyConfigService.isValidProvider("limitedprovider"),
-                    valid -> valid, DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
+            updateConfigurationAndWait(THIRDPARTY_PID, limitedEventsConfig, "Third-party limited-events config not applied",
+                    () -> v2ThirdPartyConfigService.isValidProvider("limitedprovider"));
 
             request = new HttpPost(getFullUrl(CONTEXT_URL));
             request.addHeader(UNOMI_PEER_HEADER, limitedKey);
@@ -499,10 +455,7 @@ public class SingleTenantCompatibilityModeIT extends BaseIT {
     public void testPeerHeaderDoesNotElevateWhenCompatOff() throws Exception {
         LOGGER.info("Testing that X-Unomi-Peer does not elevate when compatibility mode is off");
 
-        updateConfiguration(null, "org.apache.unomi.rest.authentication", "singletenantcompatibility.enabled", false);
-        keepTrying("single-tenant compatibility mode not disabled in the required time",
-                () -> restAuthenticationConfig.isSingleTenantCompatibilityModeEnabled(),
-                enabled -> !enabled, DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
+        setCompatibilityMode(false);
 
         String chosenProfileId = "non-compat-peer-profile-" + UUID.randomUUID();
         ContextRequest contextRequest = new ContextRequest();
@@ -523,10 +476,7 @@ public class SingleTenantCompatibilityModeIT extends BaseIT {
     public void testCompatPeerAbilitySubset() throws Exception {
         LOGGER.info("Testing compat peer with ability subset: setEventId without chooseProfileId");
 
-        updateConfiguration(null, "org.apache.unomi.rest.authentication", "singletenantcompatibility.enabled", true);
-        keepTrying("single-tenant compatibility mode not enabled in the required time",
-                () -> restAuthenticationConfig.isSingleTenantCompatibilityModeEnabled(),
-                enabled -> enabled, DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
+        setCompatibilityMode(true);
 
         String subsetKey = "testprovidersubset000000000000000";
         String chosenProfileId = "compat-subset-profile-" + UUID.randomUUID();
@@ -539,10 +489,8 @@ public class SingleTenantCompatibilityModeIT extends BaseIT {
             subsetConfig.put("thirdparty.subsetprovider.ipAddresses", "127.0.0.1,::1");
             subsetConfig.put("thirdparty.subsetprovider.allowedEvents", "login");
             subsetConfig.put("thirdparty.subsetprovider.abilities", "setEventId");
-            updateConfiguration(null, "org.apache.unomi.thirdparty", subsetConfig);
-            keepTrying("Third-party subset-abilities config not applied",
-                    () -> v2ThirdPartyConfigService.getProviderKey("subsetprovider"),
-                    subsetKey::equals, DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
+            updateConfigurationAndWait(THIRDPARTY_PID, subsetConfig, "Third-party subset-abilities config not applied",
+                    () -> subsetKey.equals(v2ThirdPartyConfigService.getProviderKey("subsetprovider")));
 
             Event loginEvent = new Event();
             loginEvent.setItemId(chosenEventId);
@@ -574,10 +522,7 @@ public class SingleTenantCompatibilityModeIT extends BaseIT {
     public void testCompatPeerDoesNotOpenPrivateEndpoint() throws Exception {
         LOGGER.info("Testing that a valid peer key does not open private endpoints");
 
-        updateConfiguration(null, "org.apache.unomi.rest.authentication", "singletenantcompatibility.enabled", true);
-        keepTrying("single-tenant compatibility mode not enabled in the required time",
-                () -> restAuthenticationConfig.isSingleTenantCompatibilityModeEnabled(),
-                enabled -> enabled, DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
+        setCompatibilityMode(true);
 
         // First show the key is a valid peer here, or the 401 below would prove nothing about it.
         String chosenProfileId = "compat-peer-private-" + UUID.randomUUID();
@@ -603,6 +548,7 @@ public class SingleTenantCompatibilityModeIT extends BaseIT {
     }
 
     private static final String THIRDPARTY_PID = "org.apache.unomi.thirdparty";
+    private static final String REST_AUTHENTICATION_PID = "org.apache.unomi.rest.authentication";
 
     /** The event may not be readable yet when the response comes back, so poll for it. */
     private Event waitForCompatTenantEvent(String failMessage, String eventId) throws InterruptedException {
@@ -639,7 +585,18 @@ public class SingleTenantCompatibilityModeIT extends BaseIT {
         keepTrying("Third-party config not restored",
                 () -> Arrays.stream(addedProviders).noneMatch(v2ThirdPartyConfigService::isValidProvider)
                         && v2ThirdPartyConfigService.isValidProvider("provider1"),
-                restored -> restored, DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
+                restored -> restored, CONFIGURATION_TRYING_TIMEOUT, CONFIGURATION_TRYING_TRIES);
+    }
+
+    /**
+     * Switches the single-tenant compatibility mode on or off, and returns once the REST layer
+     * works in that mode.
+     */
+    private void setCompatibilityMode(boolean enabled) throws IOException, InterruptedException {
+        updateConfigurationAndWait(REST_AUTHENTICATION_PID,
+                Collections.singletonMap("singletenantcompatibility.enabled", enabled),
+                "single-tenant compatibility mode not " + (enabled ? "enabled" : "disabled") + " in the required time",
+                () -> restAuthenticationConfig.isSingleTenantCompatibilityModeEnabled() == enabled);
     }
 
     private static void addPrivateTenantAuth(HttpPost request, Tenant tenant, String privateKeyValue) {
@@ -660,10 +617,7 @@ public class SingleTenantCompatibilityModeIT extends BaseIT {
      */
     @Test
     public void testDownloadMyDataLinkKeepsTheVisitor() throws Exception {
-        updateConfiguration(null, "org.apache.unomi.rest.authentication", "singletenantcompatibility.enabled", true);
-        keepTrying("single-tenant compatibility mode not enabled in the required time",
-                () -> restAuthenticationConfig.isSingleTenantCompatibilityModeEnabled(),
-                enabled -> enabled, DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
+        setCompatibilityMode(true);
 
         ContextRequest contextRequest = new ContextRequest();
         contextRequest.setSessionId(TEST_SESSION_ID);

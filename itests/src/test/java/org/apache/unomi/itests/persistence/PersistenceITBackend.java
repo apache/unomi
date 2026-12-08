@@ -32,6 +32,16 @@ import java.io.IOException;
  */
 public interface PersistenceITBackend {
 
+    /**
+     * How often, in milliseconds, the persistence service checks whether a delete-by-query or
+     * update-by-query task has finished.
+     * <p>
+     * On the small test indices these tasks finish within a few milliseconds, and the suite runs
+     * thousands of them (the tenant cleanup after each test alone runs two). The product default of
+     * one second would make each of them wait a full second, so search backends set this value.
+     */
+    String TASK_WAITING_POLLING_INTERVAL_MS = "10";
+
     /** Provider id (e.g. {@code elasticsearch}, {@code opensearch}). */
     String providerId();
 

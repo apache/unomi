@@ -191,8 +191,8 @@ public class HealthCheckIT extends BaseIT {
                     () -> probeNames(get(HEALTHCHECK_ENDPOINT, new TypeReference<List<HealthCheckResponse>>() {}, 200, 206)),
                     names -> Set.of("karaf", "unomi", "persistence").equals(names),
                     DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
-            Assert.assertEquals(401, healthCheckStatus(AuthType.NONE, null));
-            Assert.assertEquals(401, healthCheckStatus(AuthType.CUSTOM_BASIC, "wrong-password"));
+            Assert.assertEquals(401, healthCheckStatusOnceRegistered(AuthType.NONE, null));
+            Assert.assertEquals(401, healthCheckStatusOnceRegistered(AuthType.CUSTOM_BASIC, "wrong-password"));
         } finally {
             restoreHealthCheckConfiguration(original);
         }
@@ -245,6 +245,19 @@ public class HealthCheckIT extends BaseIT {
             LOGGER.warn("Health check request failed", e);
             return -1;
         }
+    }
+
+    /**
+     * Status of a health check request, read once the endpoint is registered.
+     * <p>A configuration change is applied in two steps: the new values are used at once, then the
+     * servlet is unregistered and registered again. Between the two the endpoint answers 404 for a
+     * moment. That answer is skipped here; the first other answer is returned as it is, so the
+     * caller still fails on any status it does not expect.</p>
+     */
+    private int healthCheckStatusOnceRegistered(AuthType authType, String password) throws InterruptedException {
+        return keepTrying("/health/check should be registered again after its configuration changed",
+                () -> healthCheckStatus(authType, password), status -> status != 404,
+                DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
     }
 
     private static Set<String> probeNames(List<HealthCheckResponse> response) {

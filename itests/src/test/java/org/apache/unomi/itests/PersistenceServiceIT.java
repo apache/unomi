@@ -70,6 +70,27 @@ public class PersistenceServiceIT extends BaseIT {
         refreshPersistence(Event.class, Profile.class);
     }
 
+    /**
+     * A refresh must also cover a write that is still waiting in a batch: once the refresh returns, the
+     * write can be loaded and found by a search, without waiting for the batch to be sent on its own.
+     */
+    @Test
+    public void testRefreshCoversWritesWaitingInABatch() {
+        String profileId = "batched-write-" + UUID.randomUUID();
+        Profile profile = new Profile(profileId);
+        profile.setProperty("firstName", profileId);
+        profileIds.add(profileId);
+        // true asks for the batch; a backend without one saves right away
+        persistenceService.save(profile, true);
+
+        persistenceService.refresh();
+
+        Assert.assertNotNull("A batched write must be stored once refresh() returns",
+                persistenceService.load(profileId, Profile.class));
+        Assert.assertEquals("A batched write must be searchable once refresh() returns",
+                1, persistenceService.queryCount(firstNameEquals(profileId), Profile.ITEM_TYPE));
+    }
+
     @Test
     public void testRangeQueryReturnsProfilesInNumericRange() throws InterruptedException {
         saveProfileWithAge("range-query-it-low", 10);

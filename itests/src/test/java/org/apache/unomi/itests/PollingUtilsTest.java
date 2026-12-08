@@ -30,6 +30,7 @@ public class PollingUtilsTest {
 
     private static final int SHORT_TIMEOUT = 5;
     private static final int ZERO_TIMEOUT = 0;
+    private static final int LONG_TIMEOUT = 5000;
     private static final int LONG_RETRIES = 10;
     private static final int MED_RETRIES = 5;
 
@@ -90,7 +91,7 @@ public class PollingUtilsTest {
     }
 
     /**
-     * Calculates expected call count: 1 initial call + retries.
+     * Number of calls made when the supplier succeeds on call number {@code retries + 1}.
      */
     private int expectedCallCount(int retries) {
         return retries + 1;
@@ -119,6 +120,43 @@ public class PollingUtilsTest {
     public void testKeepTryingSucceedsImmediately() throws InterruptedException {
         Integer result = assertSucceeds("Find value", SHORT_TIMEOUT, MED_RETRIES, () -> 42, v -> v == 42);
         Assert.assertEquals(Integer.valueOf(42), result);
+    }
+
+    /**
+     * A condition that already holds must not cost the polling interval. The integration suite calls
+     * keepTrying() thousands of times with a one second interval, so a sleep before the first attempt
+     * adds a lot of run time without making any assertion stronger.
+     */
+    @Test
+    public void testKeepTryingDoesNotSleepWhenConditionAlreadyHolds() throws InterruptedException {
+        long start = System.nanoTime();
+        Integer result = helper.keepTrying("Already true", () -> 42, v -> v == 42, LONG_TIMEOUT, MED_RETRIES);
+        long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+        Assert.assertEquals(Integer.valueOf(42), result);
+        Assert.assertTrue("keepTrying slept before its first attempt (took " + elapsedMs + " ms)", elapsedMs < LONG_TIMEOUT);
+    }
+
+    @Test
+    public void testKeepTryingSleepsBetweenAttempts() throws InterruptedException {
+        AtomicInteger counter = new AtomicInteger(0);
+        long start = System.nanoTime();
+        helper.keepTrying("True on third attempt", counter::incrementAndGet, v -> v == 3, 50, MED_RETRIES);
+        long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+        Assert.assertTrue("Expected two 50 ms pauses between three attempts (took " + elapsedMs + " ms)", elapsedMs >= 100);
+    }
+
+    /**
+     * The immediate check comes on top of the checks made after a pause, it does not replace one of them.
+     * A condition that needs the full {@code (retries + 1) * timeout} waiting time must still be accepted,
+     * otherwise tests that wait for a periodic server task would get less time than they were given.
+     */
+    @Test
+    public void testKeepTryingKeepsFullWaitingTime() throws InterruptedException {
+        int retries = 3;
+        AtomicInteger counter = new AtomicInteger(0);
+        Integer result = helper.keepTrying("True after retries + 1 pauses", counter::incrementAndGet,
+                v -> v == retries + 2, ZERO_TIMEOUT, retries);
+        Assert.assertEquals(Integer.valueOf(retries + 2), result);
     }
 
     @Test
@@ -214,7 +252,7 @@ public class PollingUtilsTest {
             }, v -> false, ZERO_TIMEOUT, 2);
             Assert.fail("Should throw AssertionError");
         } catch (AssertionError e) {
-            Assert.assertEquals("With retries=2, expects 1 initial + 2 retries", 3, callCount.get());
+            Assert.assertEquals("With retries=2, expects 1 immediate check + 3 checks after a pause", 4, callCount.get());
         }
     }
 
@@ -448,8 +486,8 @@ public class PollingUtilsTest {
             }, v -> false, 5, 3);
             Assert.fail("Should throw");
         } catch (AssertionError e) {
-            Assert.assertEquals("With retries=3 and no success, should attempt 4 times before failing",
-                    4, callCount.get());
+            Assert.assertEquals("With retries=3 and no success, expects 1 immediate check + 4 checks after a pause",
+                    5, callCount.get());
         }
     }
 
