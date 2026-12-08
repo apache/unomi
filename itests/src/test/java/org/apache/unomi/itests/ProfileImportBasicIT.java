@@ -34,7 +34,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -67,12 +66,10 @@ public class ProfileImportBasicIT extends BaseIT {
         LOGGER.info("Save import config oneshot with ID : {}.", itemId);
         importConfigurationService.save(importConfiguration, false);
 
-        // Wait for the config to be processed
-        Thread.sleep(5000);
-
         LOGGER.info("Check import config oneshot with ID : {}.", itemId);
-        List<ImportConfiguration> importConfigurations = importConfigurationService.getAll();
-        Assert.assertEquals(1, importConfigurations.size());
+        keepTrying("Failed waiting for import configuration '" + itemId + "' to be available in getAll()",
+                () -> importConfigurationService.getAll(),
+                importConfigurations -> importConfigurations.size() == 1, DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
 
         // Move the file to the import folder so the import can start
         File basicFile = new File("data/tmp/1-basic-test.csv");

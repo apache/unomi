@@ -95,7 +95,7 @@ public class ProfileServiceIT extends BaseIT {
         shouldBeTrueUntilEnd("A profile with no itemId must not be stored",
                 () -> profileService.findProfilesByPropertyValue("properties.name", "testProfileWithoutItemId", 0, 10, null),
                 found -> found != null && found.getTotalSize() == 0 && found.getList() != null && found.getList().isEmpty(),
-                DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
+                DEFAULT_TRYING_TIMEOUT, DEFAULT_SHOULDBETRUE_TRIES);
     }
 
     @Test
@@ -122,6 +122,9 @@ public class ProfileServiceIT extends BaseIT {
                 DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
         keepTrying("Profile " + profileIdThree + " not found in the required time", () -> profileService.load(profileIdThree),
                 Objects::nonNull, DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
+
+        // Loading by id works as soon as a profile is saved; the scroll below is a search and needs a refreshed index.
+        refreshPersistence(Profile.class);
 
         Query query = new Query();
         query.setLimit(2);
@@ -221,6 +224,8 @@ public class ProfileServiceIT extends BaseIT {
             assertNotNull(storedProfile);
             assertEquals(profileID, storedProfile.getItemId());
 
+            // The aliases were loaded by id above; listing them is a search, which needs a refreshed index.
+            refreshPersistence(ProfileAlias.class);
             PartialList<ProfileAlias> aliasList = profileService.findProfileAliases(profileID, 0, 10, null);
             assertEquals(2, aliasList.size());
         } finally {

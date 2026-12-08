@@ -66,6 +66,16 @@ public class GroovyActionsServiceIT extends BaseIT {
         profileService.delete(PROFILE_ID, false);
         waitForNullValue("The profile has not been deleted correctly", () -> profileService.load(PROFILE_ID), DEFAULT_TRYING_TIMEOUT,
                 DEFAULT_TRYING_TRIES);
+
+        // The Groovy actions service remembers the scripts it compiled for a tenant. Deleting the test
+        // tenant's data does not clear that memory at once, and a save of an unchanged script is skipped.
+        // Without this removal, the next test could save the same script and get neither the action nor
+        // its action type back.
+        groovyActionsService.remove(UPDATE_ADDRESS_ACTION);
+        waitForNullValue("Groovy action is still present", () -> groovyActionsService.getCompiledScript(UPDATE_ADDRESS_ACTION),
+                DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
+        waitForNullValue("Action type is still present", () -> definitionsService.getActionType(UPDATE_ADDRESS_GROOVY_ACTION),
+                DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
     }
 
     private String loadGroovyAction(String pathname) throws IOException {

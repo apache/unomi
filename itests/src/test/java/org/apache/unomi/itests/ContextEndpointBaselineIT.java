@@ -306,10 +306,12 @@ public class ContextEndpointBaselineIT extends BaseIT {
             String attackerProfileId = attacker.getContextResponse().getProfileId();
             postContextJson(newContextRequest(victimSessionId), attacker.getCookieHeaderValue(), victimSessionId);
 
-            keepTrying("The anonymous session must not be reassigned to the caller",
+            // This must stay true, so it is checked now and again after a pause: a reassignment that
+            // lands a moment after the request returned must not go unnoticed.
+            shouldBeTrueUntilEnd("The anonymous session must not be reassigned to the caller",
                     () -> profileService.loadSession(victimSessionId),
                     session -> session != null && !attackerProfileId.equals(session.getProfileId()),
-                    DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
+                    DEFAULT_TRYING_TIMEOUT, 1);
 
             // And the rightful owner is still served by it.
             TestUtils.RequestResponse ownerAgain = postContextJson(newContextRequest(victimSessionId),

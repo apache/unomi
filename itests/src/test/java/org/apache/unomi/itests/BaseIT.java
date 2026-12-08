@@ -141,7 +141,19 @@ public abstract class BaseIT extends KarafTestSupport {
     protected static final int REQUEST_TIMEOUT = 60000;
     protected static final int DEFAULT_TRYING_TIMEOUT = 1000;
     protected static final int DEFAULT_TRYING_TRIES = 10;
-    protected static final int DEFAULT_SHOULDBETRUE_TRIES = 5;
+    /**
+     * Number of one-second pauses used by tests that check that something does <b>not</b> happen.
+     * <p>
+     * Each check first sends the writes that wait in a batch and refreshes the indices (see
+     * {@link #makeWritesSearchable()}), so a write made while the request was handled is seen by
+     * the first check. The pauses that follow are there for work the server does later on its own
+     * threads, such as the reloads that run once per second.
+     */
+    protected static final int DEFAULT_SHOULDBETRUE_TRIES = 3;
+    /** Pause between two checks while waiting for a configuration change to be applied. */
+    protected static final int CONFIGURATION_TRYING_TIMEOUT = 50;
+    /** With {@link #CONFIGURATION_TRYING_TIMEOUT}, waits up to ten seconds for a configuration change. */
+    protected static final int CONFIGURATION_TRYING_TRIES = 200;
 
     /** @deprecated use {@link PersistenceITBackendResolver#PROVIDER_PROPERTY}. */
     @Deprecated
@@ -581,6 +593,10 @@ public abstract class BaseIT extends KarafTestSupport {
             throw new RuntimeException("matchAllCondition type not found");
         }
 
+        // A delete by query only removes what a search can see, so items saved just before this call
+        // must be made searchable first or they would survive the cleanup.
+        refreshPersistence(classes);
+
         Condition condition = new Condition(matchAllConditionType);
         for (Class<? extends Item> aClass : classes) {
             persistenceService.removeByQuery(condition, aClass);
@@ -589,11 +605,16 @@ public abstract class BaseIT extends KarafTestSupport {
         refreshPersistence(classes);
     }
 
+    /**
+     * Makes everything written so far to the indices of the given item types visible to searches.
+     * The refresh call returns once the indices are refreshed, so no further waiting is needed for
+     * search visibility. A test that depends on asynchronous processing (rules, scheduled tasks, cache
+     * reloads) must wait for that outcome explicitly with {@link #keepTrying}.
+     */
     protected void refreshPersistence(final Class<? extends Item>... classes) throws InterruptedException {
         for (Class<? extends Item> aClass : classes) {
             persistenceService.refreshIndex(aClass);
         }
-        Thread.sleep(1000);
     }
 
     /**
@@ -868,6 +889,14 @@ public abstract class BaseIT extends KarafTestSupport {
      * This method is particularly useful for testing asynchronous operations where we need to wait
      * for a specific condition to become true.
      *
+     * <p>The condition is checked once right away, so a condition that already holds costs no waiting time.
+     * If it does not hold yet, the method pauses for {@code timeout} milliseconds and checks again, up to
+     * {@code retries + 1} times. The longest possible wait is therefore {@code (retries + 1) * timeout}
+     * milliseconds, and the supplier is called at most {@code retries + 2} times.</p>
+     *
+     * <p>Before each attempt, everything written so far is made searchable (see {@link #makeWritesSearchable()}),
+     * so the condition never runs against a search index that is behind the writes of the test.</p>
+     *
      * @param <T>         The type of the value being returned by the supplier and checked by the predicate
      * @param failMessage The message to include in the AssertionError if the maximum number of retries is reached
      * @param call        A supplier function that returns the value to be tested
@@ -886,24 +915,39 @@ public abstract class BaseIT extends KarafTestSupport {
         if (retries < 0) {
             throw new IllegalArgumentException("retries must be non-negative, got: " + retries);
         }
-        int count = 0;
-        T value = null;
-        T lastValue = null;
-        do {
-            if (count++ > retries) {
+        makeWritesSearchable();
+        T value = call.get();
+        int pauses = 0;
+        while (!predicate.test(value)) {
+            if (pauses++ > retries) {
                 String detailedMessage = failMessage;
-                if (lastValue != null) {
-                    detailedMessage += " (last value: " + lastValue + ")";
+                if (value != null) {
+                    detailedMessage += " (last value: " + value + ")";
                 }
                 Assert.fail(detailedMessage);
             }
             Thread.sleep(timeout);
+            makeWritesSearchable();
             value = call.get();
-            lastValue = value;
-        } while (!predicate.test(value));
+        }
         return value;
     }
 
+    /**
+     * Refreshes all search indices, so that everything written so far can be found by a search.
+     * Writes that still wait in a batch are sent first.
+     *
+     * <p>The search engine only refreshes an index on its own about once per second. A test that saves an
+     * item and searches for it right away, or deletes by query right away, would otherwise work on a view
+     * that does not contain the item yet. Waiting helpers call this instead of sleeping until that refresh
+     * has happened.</p>
+     */
+    protected void makeWritesSearchable() {
+        // No persistence service when the polling helpers are unit tested outside the container
+        if (persistenceService != null) {
+            persistenceService.refresh();
+        }
+    }
     /**
      * Ensures the configured admin default tenant exists (UNOMI-1008). Fresh IT containers have no
      * tenants until this suite creates them; without this, JAAS calls that omit {@code X-Unomi-Tenant-Id}
@@ -971,6 +1015,9 @@ public abstract class BaseIT extends KarafTestSupport {
      * revert back to false after initially becoming true. The method will call the supplier
      * and check the predicate (retries + 1) times with a delay between each attempt.
      *
+     * <p>Before each check, everything written so far is made searchable (see {@link #makeWritesSearchable()}),
+     * so a write that should not have happened is seen by the next check and not one refresh later.</p>
+     *
      * @param <T>         The type of the value being checked
      * @param failMessage The message to include in the AssertionError if the condition becomes false
      * @param call        A supplier function that returns the value to be tested
@@ -990,12 +1037,14 @@ public abstract class BaseIT extends KarafTestSupport {
             throw new IllegalArgumentException("retries must be non-negative, got: " + retries);
         }
         int count = 0;
+        makeWritesSearchable();
         T value = call.get();
         if (!predicate.test(value)) {
             Assert.fail(failMessage + " (on initial check, value: " + value + ")");
         }
         while (count++ < retries) {
             Thread.sleep(timeout);
+            makeWritesSearchable();
             value = call.get();
             if (!predicate.test(value)) {
                 Assert.fail(failMessage + " (after " + count + " retries, value: " + value + ")");
@@ -1151,15 +1200,7 @@ public abstract class BaseIT extends KarafTestSupport {
         // Use getConfiguration(pid, null) to create an unbound configuration
         // This ensures the configuration is accessible to all bundles, not just the test bundle
         org.osgi.service.cm.Configuration cfg = configurationAdmin.getConfiguration(configPid, null);
-        Dictionary<String, Object> props = cfg.getProperties();
-
-        // Handle case where properties haven't been initialized yet
-        final Dictionary<String, Object> finalProps = (props != null) ? props : new Hashtable<>();
-
-        // Add new properties to the dictionary
-        for (Map.Entry<String, Object> propToSet : propsToSet.entrySet()) {
-            finalProps.put(propToSet.getKey(), propToSet.getValue());
-        }
+        final Dictionary<String, Object> finalProps = mergedProperties(cfg, propsToSet);
 
         // If serviceName is null, don't wait for service re-registration
         if (serviceName == null) {
@@ -1184,6 +1225,44 @@ public abstract class BaseIT extends KarafTestSupport {
 
         // we must update our service objects now
         updateServices();
+    }
+
+    /**
+     * Updates an OSGi configuration, then waits until the change is in effect.
+     * <p>
+     * The configuration service hands a change to its consumer on another thread, so the new values
+     * are not in effect yet when the update call returns. This method checks {@code applied} until it
+     * holds, which takes a few milliseconds, where {@link #updateConfiguration(String, String, Map)}
+     * pauses for a full second without knowing whether the change arrived.
+     * <p>
+     * Use it for a service that takes the new values without being registered again, and whose state
+     * can be read by the test.
+     *
+     * @param configPid   The persistent identifier of the configuration to update
+     * @param propsToSet  A map of property names to their new values
+     * @param failMessage The message of the failure raised if the change is not in effect in time
+     * @param applied     Returns true once the service works with the new values
+     * @throws InterruptedException If the thread is interrupted while waiting
+     * @throws IOException          If an error occurs while updating the configuration
+     */
+    protected void updateConfigurationAndWait(String configPid, Map<String, Object> propsToSet, String failMessage,
+            Supplier<Boolean> applied) throws InterruptedException, IOException {
+        org.osgi.service.cm.Configuration cfg = configurationAdmin.getConfiguration(configPid, null);
+        LOGGER.info("Updating configuration {} and waiting for the change to be in effect", configPid);
+        cfg.update(mergedProperties(cfg, propsToSet));
+        keepTrying(failMessage, applied, Boolean.TRUE::equals, CONFIGURATION_TRYING_TIMEOUT, CONFIGURATION_TRYING_TRIES);
+    }
+
+    /** Returns the current properties of a configuration with {@code propsToSet} written over them. */
+    private static Dictionary<String, Object> mergedProperties(org.osgi.service.cm.Configuration cfg,
+            Map<String, Object> propsToSet) {
+        Dictionary<String, Object> props = cfg.getProperties();
+        // A configuration that was never saved has no properties yet
+        Dictionary<String, Object> merged = (props != null) ? props : new Hashtable<>();
+        for (Map.Entry<String, Object> propToSet : propsToSet.entrySet()) {
+            merged.put(propToSet.getKey(), propToSet.getValue());
+        }
+        return merged;
     }
 
     /**
