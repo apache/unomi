@@ -155,7 +155,7 @@
         <maven-scm-publish.plugin.version>3.3.0</maven-scm-publish.plugin.version>
         <dependency-check.plugin.version>9.0.9</dependency-check.plugin.version>
         <maven-site.plugin.version>3.21.0</maven-site.plugin.version>
-        <apache-rat.plugin.version>0.16.1</apache-rat.plugin.version>
+        <apache-rat.plugin.version>0.18</apache-rat.plugin.version>
         <jgitflow.plugin.version>1.0-m5.1</jgitflow.plugin.version>
         <buildnumber-maven-plugin.version>1.4</buildnumber-maven-plugin.version>
         <depends-maven-plugin.version>1.5.0</depends-maven-plugin.version>
