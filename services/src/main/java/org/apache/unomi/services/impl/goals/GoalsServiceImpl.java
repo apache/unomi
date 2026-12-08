@@ -42,6 +42,7 @@ import org.apache.unomi.persistence.spi.aggregate.*;
 import org.apache.unomi.services.common.cache.AbstractMultiTypeCachingService;
 import org.apache.unomi.tracing.api.RequestTracer;
 import org.apache.unomi.tracing.api.TracerService;
+import org.apache.unomi.persistence.spi.conditions.ConditionContextHelper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -459,7 +460,7 @@ public class GoalsServiceImpl extends AbstractMultiTypeCachingService implements
         Condition campaignGoalsCondition = new Condition(definitionsService.getConditionType("sessionPropertyCondition"));
         campaignGoalsCondition.setParameter("propertyName", "campaignId");
         campaignGoalsCondition.setParameter("comparisonOperator", "equals");
-        campaignGoalsCondition.setParameter("propertyValue", campaign.getMetadata().getId());
+        campaignGoalsCondition.setParameter("propertyValue", ConditionContextHelper.plainValue(campaign.getMetadata().getId()));
         campaignDetail.setNumberOfGoals(persistenceService.queryCount(campaignGoalsCondition, Goal.ITEM_TYPE));
 
         // sessions

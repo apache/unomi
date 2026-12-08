@@ -421,6 +421,26 @@ public class ProfileServiceImplTest {
     }
 
     @Test
+    public void testIdentifiersThatAreNotPlainValuesAreRefused() {
+        executionContextManager.executeAsTenant(TENANT_1, () -> {
+            final String notPlain = "parameter::unset";
+            Profile profile = new Profile("plain-value-profile");
+            profileService.save(profile);
+            profileService.addAliasToProfile(profile.getItemId(), "plain-value-alias", "defaultClientId");
+
+            assertThrows(IllegalArgumentException.class, () -> profileService.removeAliasFromProfile(notPlain, "plain-value-alias", "defaultClientId"));
+            assertThrows(IllegalArgumentException.class, () -> profileService.removeAliasFromProfile(profile.getItemId(), notPlain, "defaultClientId"));
+            assertThrows(IllegalArgumentException.class, () -> profileService.removeAliasFromProfile(profile.getItemId(), "plain-value-alias", notPlain));
+            assertThrows(IllegalArgumentException.class, () -> profileService.findProfileAliases(notPlain, 0, 10, null));
+            assertThrows(IllegalArgumentException.class, () -> profileService.removeProfileSessions(notPlain));
+            assertThrows(IllegalArgumentException.class, () -> profileService.delete(notPlain, false));
+
+            assertNotNull(persistenceService.load("plain-value-alias", ProfileAlias.class), "The alias should still be there");
+            return null;
+        });
+    }
+
+    @Test
     public void testPersonaInheritance_CurrentTenant() {
         executionContextManager.executeAsTenant(TENANT_1, () -> {
             Persona persona = new Persona("test-persona");

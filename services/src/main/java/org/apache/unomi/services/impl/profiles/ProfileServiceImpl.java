@@ -36,6 +36,7 @@ import org.apache.unomi.persistence.spi.PropertyHelper;
 import org.apache.unomi.persistence.spi.aggregate.TermsAggregate;
 import org.apache.unomi.services.common.cache.AbstractMultiTypeCachingService;
 import org.apache.unomi.services.sorts.ControlGroupPersonalizationStrategy;
+import org.apache.unomi.persistence.spi.conditions.ConditionContextHelper;
 import org.osgi.framework.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -296,7 +297,7 @@ public class ProfileServiceImpl extends AbstractMultiTypeCachingService implemen
             conditions[0].setConditionType(definitionsService.getConditionType("profilePropertyCondition"));
             conditions[0].setParameter("propertyName", "itemId");
             conditions[0].setParameter("comparisonOperator", "in");
-            conditions[0].setParameter("propertyValues", new ArrayList<>(profileIds));
+            conditions[0].setParameter("propertyValues", ConditionContextHelper.plainValue(new ArrayList<>(profileIds)));
             scriptParams[0] = new HashMap<>();
             scriptParams[0].put("decrementValue", decrementValue);
             scripts[0] = DECREMENT_NB_OF_VISITS_SCRIPT;
@@ -627,17 +628,17 @@ public class ProfileServiceImpl extends AbstractMultiTypeCachingService implemen
         Condition profileIDCondition = new Condition(definitionsService.getConditionType("profileAliasesPropertyCondition"));
         profileIDCondition.setParameter("propertyName", "profileID.keyword");
         profileIDCondition.setParameter("comparisonOperator", "equals");
-        profileIDCondition.setParameter("propertyValue", profileID);
+        profileIDCondition.setParameter("propertyValue", ConditionContextHelper.plainValue(profileID));
 
         Condition clientIDCondition = new Condition(definitionsService.getConditionType("profileAliasesPropertyCondition"));
         clientIDCondition.setParameter("propertyName", "clientID.keyword");
         clientIDCondition.setParameter("comparisonOperator", "equals");
-        clientIDCondition.setParameter("propertyValue", clientID);
+        clientIDCondition.setParameter("propertyValue", ConditionContextHelper.plainValue(clientID));
 
         Condition aliasCondition = new Condition(definitionsService.getConditionType("profileAliasesPropertyCondition"));
         aliasCondition.setParameter("propertyName", "itemId");
         aliasCondition.setParameter("comparisonOperator", "equals");
-        aliasCondition.setParameter("propertyValue", alias);
+        aliasCondition.setParameter("propertyValue", ConditionContextHelper.plainValue(alias));
 
         List<Condition> conditions = new ArrayList<>();
         conditions.add(profileIDCondition);
@@ -662,7 +663,7 @@ public class ProfileServiceImpl extends AbstractMultiTypeCachingService implemen
         Condition condition = new Condition(definitionsService.getConditionType("profileAliasesPropertyCondition"));
         condition.setParameter("propertyName", "profileID.keyword");
         condition.setParameter("comparisonOperator", "equals");
-        condition.setParameter("propertyValue", profileId);
+        condition.setParameter("propertyValue", ConditionContextHelper.plainValue(profileId));
 
         return persistenceService.query(condition, sortBy, ProfileAlias.class, offset, size);
     }
@@ -725,7 +726,7 @@ public class ProfileServiceImpl extends AbstractMultiTypeCachingService implemen
             Condition removeAliasesCondition = new Condition(definitionsService.getConditionType("profileAliasesPropertyCondition"));
             removeAliasesCondition.setParameter("propertyName", "profileID");
             removeAliasesCondition.setParameter("comparisonOperator", "equals");
-            removeAliasesCondition.setParameter("propertyValue", profileId);
+            removeAliasesCondition.setParameter("propertyValue", ConditionContextHelper.plainValue(profileId));
             persistenceService.removeByQuery(removeAliasesCondition, ProfileAlias.class);
 
             persistenceService.remove(profileId, Profile.class);
@@ -911,7 +912,7 @@ public class ProfileServiceImpl extends AbstractMultiTypeCachingService implemen
         profileCondition.setConditionType(definitionsService.getConditionType("sessionPropertyCondition"));
         profileCondition.setParameter("propertyName", "profileId");
         profileCondition.setParameter("comparisonOperator", "equals");
-        profileCondition.setParameter("propertyValue", profileId);
+        profileCondition.setParameter("propertyValue", ConditionContextHelper.plainValue(profileId));
 
         persistenceService.removeByQuery(profileCondition, Session.class);
     }

@@ -1286,6 +1286,8 @@ public class OpenSearchPersistenceServiceImpl implements PersistenceService, Syn
     }
 
     public <T extends Item> boolean removeByQuery(final Condition query, final Class<T> clazz) {
+        // What a delete selects is stated in full by the caller: nothing in it is resolved later.
+        ConditionContextHelper.plainValue(query);
         String finalTenantId = validateTenantAndGetId(SecurityServiceConfiguration.PERMISSION_REMOVE_BY_QUERY);
 
         Boolean result = new InClassLoaderExecute<Boolean>(metricsService, this.getClass().getName() + ".removeByQuery", this.bundleContext, this.fatalIllegalStateErrors, throwExceptions) {

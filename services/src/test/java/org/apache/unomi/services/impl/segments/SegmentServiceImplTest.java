@@ -498,6 +498,14 @@ public class SegmentServiceImplTest {
     }
 
     @Test
+    public void testRemoveSegmentDefinition_RefusesAnIdentifierThatIsNotAPlainValue() {
+        executionContextManager.executeAsTenant(TENANT_1, () -> {
+            assertThrows(IllegalArgumentException.class, () -> segmentService.removeSegmentDefinition("parameter::unset", false));
+            return null;
+        });
+    }
+
+    @Test
     public void testRemoveSegmentDefinition() {
         executionContextManager.executeAsTenant(TENANT_1, () -> {
             // Create and set segment

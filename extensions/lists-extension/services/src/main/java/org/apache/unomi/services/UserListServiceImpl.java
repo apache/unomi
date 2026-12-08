@@ -24,6 +24,7 @@ import org.apache.unomi.api.query.Query;
 import org.apache.unomi.api.services.DefinitionsService;
 import org.apache.unomi.lists.UserList;
 import org.apache.unomi.persistence.spi.PersistenceService;
+import org.apache.unomi.persistence.spi.conditions.ConditionContextHelper;
 
 import java.util.Date;
 import java.util.LinkedList;
@@ -85,7 +86,7 @@ public class UserListServiceImpl implements UserListService {
         Condition query = new Condition(definitionsService.getConditionType("profilePropertyCondition"));
         query.setParameter("propertyName", "systemProperties.lists");
         query.setParameter("comparisonOperator", "equals");
-        query.setParameter("propertyValue", listId);
+        query.setParameter("propertyValue", ConditionContextHelper.plainValue(listId));
 
         List<Profile> profiles = persistenceService.query(query, null, Profile.class);
         Map<String, Object> profileSystemProperties;

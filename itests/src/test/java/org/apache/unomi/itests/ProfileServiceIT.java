@@ -555,4 +555,45 @@ public class ProfileServiceIT extends BaseIT {
         waitForNullValue("Session still present after deletion via REST", () -> profileService.loadSession(sessionId),
                 DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
     }
+
+    /**
+     * An identifier is compared as a plain value: a query for the data of one profile selects that
+     * profile's data only, and a delete by query takes plain values only.
+     */
+    @Test
+    public void testQueriesForOneProfileUseItsIdentifierAsAPlainValue() throws Exception {
+        final String notPlain = "parameter::unset";
+        Profile profile = new Profile("plain-value-profile");
+        profileService.save(profile);
+        Session session = new Session("plain-value-session", profile, new Date(), "test");
+        persistenceService.save(session);
+        persistenceService.save(new Event("plain-value-event", "view", session, profile, "test", profile, null, new Date()));
+        profileService.addAliasToProfile(profile.getItemId(), "plain-value-alias", "defaultClientId");
+        refreshPersistence(Profile.class, Session.class, Event.class, ProfileAlias.class);
+        keepTrying("Event not found in the required time", () -> persistenceService.query("itemId", "plain-value-event", null, Event.class),
+                events -> events != null && events.size() == 1, DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
+        keepTrying("Session not found in the required time", () -> persistenceService.query("itemId", "plain-value-session", null, Session.class),
+                sessions -> sessions != null && sessions.size() == 1, DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
+
+        assertThrows(IllegalArgumentException.class, () -> eventService.removeProfileEvents(notPlain));
+        assertThrows(IllegalArgumentException.class, () -> profileService.removeProfileSessions(notPlain));
+        assertThrows(IllegalArgumentException.class, () -> profileService.delete(notPlain, false));
+        assertThrows(IllegalArgumentException.class, () -> profileService.findProfileAliases(notPlain, 0, 10, null));
+
+        Condition condition = new Condition(definitionsService.getConditionType("eventPropertyCondition"));
+        condition.setParameter("propertyName", "profileId");
+        condition.setParameter("comparisonOperator", "equals");
+        condition.setParameter("propertyValue", notPlain);
+        assertThrows(IllegalArgumentException.class, () -> persistenceService.removeByQuery(condition, Event.class));
+
+        // Give a delete by query the time to run, had one been started.
+        Thread.sleep(3000);
+        refreshPersistence(Session.class, Event.class, ProfileAlias.class);
+        assertEquals("The event of another profile should still be there",
+                1, persistenceService.query("itemId", "plain-value-event", null, Event.class).size());
+        assertEquals("The session of another profile should still be there",
+                1, persistenceService.query("itemId", "plain-value-session", null, Session.class).size());
+        assertEquals("The alias of another profile should still be there",
+                1, profileService.findProfileAliases(profile.getItemId(), 0, 10, null).getList().size());
+    }
 }
