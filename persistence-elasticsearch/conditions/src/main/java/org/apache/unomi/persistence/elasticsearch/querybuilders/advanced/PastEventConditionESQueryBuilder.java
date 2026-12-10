@@ -116,10 +116,10 @@ public class PastEventConditionESQueryBuilder implements ConditionESQueryBuilder
             // query profiles directly
             return persistenceService.queryCount(getProfileConditionForCounter(generatedPropertyKey, minimumEventCount, maximumEventCount, eventsOccurred), Profile.ITEM_TYPE);
         } else {
-            // No count filter - simply get the full number of distinct profiles
             // TODO see for deprecation, this should not happen anymore each past event condition should have a generatedPropertyKey
             Condition eventCondition = getEventCondition(condition, context, null, definitionsService, scriptExecutor);
             if (eventsOccurred && minimumEventCount == 1 && maximumEventCount == Integer.MAX_VALUE) {
+                // No count filter - simply get the full number of distinct profiles
                 return persistenceService.getSingleValuesMetrics(eventCondition, new String[]{"card"}, "profileId.keyword", Event.ITEM_TYPE).get("_card").longValue();
             }
 
@@ -180,50 +180,80 @@ public class PastEventConditionESQueryBuilder implements ConditionESQueryBuilder
     /**
      * Collects the ids of the profiles whose number of matching events is between the two bounds.
      *
-     * @throws UnsupportedOperationException when more than {@code maximumIdsQueryCount} profiles match
+     * @throws UnsupportedOperationException when more than {@code maximumIdsQueryCount} profiles are between the two bounds, and,
+     *                                       when the partitions are disabled, when more than {@code maximumIdsQueryCount}
+     *                                       profiles match the event condition
+     * @throws IllegalStateException         when the persistence service returns no result for an aggregation
      */
     Set<String> getProfileIdsMatchingEventCount(Condition eventCondition, int minimumEventCount, int maximumEventCount) {
         Set<String> result = new HashSet<>();
-        forEachProfileIdMatchingEventCount(eventCondition, minimumEventCount, maximumEventCount, profileId -> {
+        boolean complete = forEachProfileIdMatchingEventCount(eventCondition, minimumEventCount, maximumEventCount, profileId -> {
             result.add(profileId);
             if (result.size() > maximumIdsQueryCount) {
                 // An ids query refuses a bigger set
-                throw new UnsupportedOperationException("Too many profiles, exceeding the maximum number of ids query count: " + maximumIdsQueryCount);
+                throw tooManyProfiles();
             }
         });
+        if (!complete) {
+            throw tooManyProfiles();
+        }
         return result;
     }
 
     /**
      * Counts the profiles whose number of matching events is between the two bounds.
+     *
+     * @return the number of profiles, or {@code -1} when the partitions are disabled and more than
+     * {@code maximumIdsQueryCount} profiles match the event condition, because one aggregation does not read them all
+     * @throws IllegalStateException when the persistence service returns no result for an aggregation
      */
     long countProfilesMatchingEventCount(Condition eventCondition, int minimumEventCount, int maximumEventCount) {
         AtomicLong count = new AtomicLong();
-        forEachProfileIdMatchingEventCount(eventCondition, minimumEventCount, maximumEventCount, profileId -> count.incrementAndGet());
-        return count.get();
+        boolean complete = forEachProfileIdMatchingEventCount(eventCondition, minimumEventCount, maximumEventCount, profileId -> count.incrementAndGet());
+        return complete ? count.get() : -1;
     }
 
-    private void forEachProfileIdMatchingEventCount(Condition eventCondition, int minimumEventCount, int maximumEventCount, Consumer<String> profileIdConsumer) {
-        if (pastEventsDisablePartitions) {
-            Map<String, Long> eventCountByProfile = persistenceService.aggregateWithOptimizedQuery(eventCondition, new TermsAggregate("profileId"), Event.ITEM_TYPE, maximumIdsQueryCount);
-            acceptProfileIdsMatchingEventCount(eventCountByProfile, minimumEventCount, maximumEventCount, profileIdConsumer);
-        } else {
-            // Get full cardinality to partition the terms aggregation
-            Map<String, Double> m = persistenceService.getSingleValuesMetrics(eventCondition, new String[]{"card"}, "profileId.keyword", Event.ITEM_TYPE);
-            long card = m.get("_card").longValue();
+    private UnsupportedOperationException tooManyProfiles() {
+        return new UnsupportedOperationException("Too many profiles, exceeding the maximum number of ids query count: " + maximumIdsQueryCount);
+    }
 
-            int numParts = (int) (card / aggregateQueryBucketSize) + 2;
-            for (int i = 0; i < numParts; i++) {
-                Map<String, Long> eventCountByProfile = persistenceService.aggregateWithOptimizedQuery(eventCondition, new TermsAggregate("profileId", i, numParts), Event.ITEM_TYPE);
-                acceptProfileIdsMatchingEventCount(eventCountByProfile, minimumEventCount, maximumEventCount, profileIdConsumer);
+    /**
+     * Gives the consumer the id of each profile whose number of matching events is between the two bounds.
+     *
+     * @return {@code false} when the partitions are disabled and more than {@code maximumIdsQueryCount} profiles match
+     * the event condition. The consumer then receives no id.
+     */
+    private boolean forEachProfileIdMatchingEventCount(Condition eventCondition, int minimumEventCount, int maximumEventCount, Consumer<String> profileIdConsumer) {
+        if (pastEventsDisablePartitions) {
+            // One bucket more than the maximum tells a complete aggregation from a truncated one
+            Map<String, Long> eventCountByProfile = persistenceService.aggregateWithOptimizedQuery(eventCondition, new TermsAggregate("profileId"), Event.ITEM_TYPE, maximumIdsQueryCount + 1);
+            if (eventCountByProfile == null) {
+                throw new IllegalStateException("The aggregation of the past events by profile returned no result");
             }
+            int profiles = eventCountByProfile.containsKey("_filtered") ? eventCountByProfile.size() - 1 : eventCountByProfile.size();
+            if (profiles > maximumIdsQueryCount) {
+                return false;
+            }
+            acceptProfileIdsMatchingEventCount(eventCountByProfile, minimumEventCount, maximumEventCount, profileIdConsumer);
+            return true;
         }
+
+        // Get full cardinality to partition the terms aggregation
+        Map<String, Double> m = persistenceService.getSingleValuesMetrics(eventCondition, new String[]{"card"}, "profileId.keyword", Event.ITEM_TYPE);
+        long card = m.get("_card").longValue();
+
+        int numParts = (int) (card / aggregateQueryBucketSize) + 2;
+        for (int i = 0; i < numParts; i++) {
+            Map<String, Long> eventCountByProfile = persistenceService.aggregateWithOptimizedQuery(eventCondition, new TermsAggregate("profileId", i, numParts), Event.ITEM_TYPE);
+            if (eventCountByProfile == null) {
+                throw new IllegalStateException("The aggregation of the past events by profile returned no result for partition " + i + " of " + numParts);
+            }
+            acceptProfileIdsMatchingEventCount(eventCountByProfile, minimumEventCount, maximumEventCount, profileIdConsumer);
+        }
+        return true;
     }
 
     private void acceptProfileIdsMatchingEventCount(Map<String, Long> eventCountByProfile, int minimumEventCount, int maximumEventCount, Consumer<String> profileIdConsumer) {
-        if (eventCountByProfile == null) {
-            return;
-        }
         for (Map.Entry<String, Long> entry : eventCountByProfile.entrySet()) {
             if (!"_filtered".equals(entry.getKey()) && entry.getValue() >= minimumEventCount && entry.getValue() <= maximumEventCount) {
                 profileIdConsumer.accept(entry.getKey());

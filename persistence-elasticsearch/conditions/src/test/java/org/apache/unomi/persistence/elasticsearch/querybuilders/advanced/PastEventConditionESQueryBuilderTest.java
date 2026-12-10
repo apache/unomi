@@ -17,16 +17,20 @@
 package org.apache.unomi.persistence.elasticsearch.querybuilders.advanced;
 
 import org.apache.unomi.api.conditions.Condition;
+import org.apache.unomi.api.services.DefinitionsService;
 import org.apache.unomi.persistence.spi.PersistenceService;
 import org.apache.unomi.persistence.spi.aggregate.TermsAggregate;
+import org.apache.unomi.scripting.ScriptExecutor;
 import org.junit.Test;
 
 import java.lang.reflect.Proxy;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntToLongFunction;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
@@ -38,10 +42,11 @@ public class PastEventConditionESQueryBuilderTest {
     private static final int MAXIMUM_IDS = 25;
 
     private final AtomicInteger aggregations = new AtomicInteger();
+    private boolean aggregationsFail;
 
     @Test
     public void collectsEveryProfileIdUnderTheMaximum() {
-        PastEventConditionESQueryBuilder builder = builder(MAXIMUM_IDS, 1, false);
+        PastEventConditionESQueryBuilder builder = builder(MAXIMUM_IDS, profile -> 1, false);
 
         Set<String> ids = builder.getProfileIdsMatchingEventCount(new Condition(), 1, Integer.MAX_VALUE);
 
@@ -50,15 +55,9 @@ public class PastEventConditionESQueryBuilderTest {
 
     @Test
     public void stopsCollectingProfileIdsAboveTheMaximum() {
-        int profiles = 1000;
-        PastEventConditionESQueryBuilder builder = builder(profiles, 1, false);
+        PastEventConditionESQueryBuilder builder = builder(1000, profile -> 1, false);
 
-        try {
-            builder.getProfileIdsMatchingEventCount(new Condition(), 1, Integer.MAX_VALUE);
-            fail("Expected the collection to stop above the maximum number of ids");
-        } catch (UnsupportedOperationException e) {
-            assertTrue(e.getMessage().startsWith("Too many profiles"));
-        }
+        assertTooManyProfiles(builder);
 
         int partitionsToPassTheMaximum = MAXIMUM_IDS / BUCKET_SIZE + 1;
         assertEquals(partitionsToPassTheMaximum, aggregations.get());
@@ -66,17 +65,27 @@ public class PastEventConditionESQueryBuilderTest {
 
     @Test
     public void collectsOnlyProfileIdsInsideTheEventCountBounds() {
-        PastEventConditionESQueryBuilder builder = builder(MAXIMUM_IDS, 3, false);
+        // Each partition holds profiles with 1 to 5 events, so the bounds 2 and 4 each match some profiles
+        IntToLongFunction eventsOfProfile = profile -> profile % 5 + 1;
+        Set<String> expected = new HashSet<>();
+        for (int profile = 0; profile < MAXIMUM_IDS; profile++) {
+            long events = eventsOfProfile.applyAsLong(profile);
+            if (events >= 2 && events <= 4) {
+                expected.add("profile-" + profile);
+            }
+        }
+        assertEquals(15, expected.size());
 
-        assertEquals(MAXIMUM_IDS, builder.getProfileIdsMatchingEventCount(new Condition(), 2, 3).size());
-        assertTrue(builder.getProfileIdsMatchingEventCount(new Condition(), 4, Integer.MAX_VALUE).isEmpty());
-        assertTrue(builder.getProfileIdsMatchingEventCount(new Condition(), 1, 2).isEmpty());
+        assertEquals(expected, builder(MAXIMUM_IDS, eventsOfProfile, false).getProfileIdsMatchingEventCount(new Condition(), 2, 4));
+        assertEquals(expected, builder(MAXIMUM_IDS, eventsOfProfile, true).getProfileIdsMatchingEventCount(new Condition(), 2, 4));
+        assertEquals(expected.size(), builder(MAXIMUM_IDS, eventsOfProfile, false).countProfilesMatchingEventCount(new Condition(), 2, 4));
+        assertTrue(builder(MAXIMUM_IDS, eventsOfProfile, false).getProfileIdsMatchingEventCount(new Condition(), 6, Integer.MAX_VALUE).isEmpty());
     }
 
     @Test
     public void countsProfilesAboveTheMaximum() {
         int profiles = 1000;
-        PastEventConditionESQueryBuilder builder = builder(profiles, 2, false);
+        PastEventConditionESQueryBuilder builder = builder(profiles, profile -> 2, false);
 
         assertEquals(profiles, builder.countProfilesMatchingEventCount(new Condition(), 2, Integer.MAX_VALUE));
         assertEquals(0, builder.countProfilesMatchingEventCount(new Condition(), 3, Integer.MAX_VALUE));
@@ -84,16 +93,82 @@ public class PastEventConditionESQueryBuilderTest {
 
     @Test
     public void readsOneAggregationWhenPartitionsAreDisabled() {
-        PastEventConditionESQueryBuilder builder = builder(1000, 1, true);
+        PastEventConditionESQueryBuilder builder = builder(MAXIMUM_IDS, profile -> 1, true);
 
         assertEquals(MAXIMUM_IDS, builder.getProfileIdsMatchingEventCount(new Condition(), 1, Integer.MAX_VALUE).size());
         assertEquals(MAXIMUM_IDS, builder.countProfilesMatchingEventCount(new Condition(), 1, Integer.MAX_VALUE));
         assertEquals(2, aggregations.get());
     }
 
-    private PastEventConditionESQueryBuilder builder(int profiles, long eventsPerProfile, boolean disablePartitions) {
+    @Test
+    public void refusesATruncatedAggregationWhenPartitionsAreDisabled() {
+        // One profile more than the maximum matches the event condition, so one aggregation does not read them all
+        PastEventConditionESQueryBuilder builder = builder(MAXIMUM_IDS + 1, profile -> 1, true);
+
+        assertTooManyProfiles(builder);
+        assertEquals(-1, builder.countProfilesMatchingEventCount(new Condition(), 2, Integer.MAX_VALUE));
+        assertEquals(2, aggregations.get());
+    }
+
+    @Test
+    public void failsWhenAnAggregationReturnsNoResult() {
+        aggregationsFail = true;
+
+        for (boolean disablePartitions : new boolean[]{false, true}) {
+            PastEventConditionESQueryBuilder builder = builder(MAXIMUM_IDS, profile -> 1, disablePartitions);
+            try {
+                builder.getProfileIdsMatchingEventCount(new Condition(), 1, Integer.MAX_VALUE);
+                fail("Expected the collection to fail without an aggregation result");
+            } catch (IllegalStateException e) {
+                assertTrue(e.getMessage().contains("returned no result"));
+            }
+            try {
+                builder.countProfilesMatchingEventCount(new Condition(), 1, Integer.MAX_VALUE);
+                fail("Expected the count to fail without an aggregation result");
+            } catch (IllegalStateException e) {
+                assertTrue(e.getMessage().contains("returned no result"));
+            }
+        }
+    }
+
+    @Test
+    public void countOfAnOccurredConditionReadsEveryPartition() {
+        int profiles = 1000;
+        PastEventConditionESQueryBuilder builder = builder(profiles, profile -> 2, false);
+        Condition condition = pastEventCondition("eventsOccurred");
+        condition.setParameter("minimumEventCount", 2);
+
+        assertEquals(profiles, builder.count(condition, Collections.emptyMap(), null));
+    }
+
+    @Test
+    public void countOfANotOccurredConditionIsUnknownAboveTheMaximum() {
+        PastEventConditionESQueryBuilder builder = builder(1000, profile -> 1, false);
+
+        assertEquals(-1, builder.count(pastEventCondition("eventsNotOccurred"), Collections.emptyMap(), null));
+    }
+
+    private void assertTooManyProfiles(PastEventConditionESQueryBuilder builder) {
+        try {
+            builder.getProfileIdsMatchingEventCount(new Condition(), 1, Integer.MAX_VALUE);
+            fail("Expected the collection to stop above the maximum number of ids");
+        } catch (UnsupportedOperationException e) {
+            assertTrue(e.getMessage().startsWith("Too many profiles"));
+        }
+    }
+
+    private Condition pastEventCondition(String operator) {
+        Condition condition = new Condition();
+        condition.setParameter("operator", operator);
+        condition.setParameter("eventCondition", new Condition());
+        return condition;
+    }
+
+    private PastEventConditionESQueryBuilder builder(int profiles, IntToLongFunction eventsOfProfile, boolean disablePartitions) {
         PastEventConditionESQueryBuilder builder = new PastEventConditionESQueryBuilder();
-        builder.setPersistenceService(persistenceService(profiles, eventsPerProfile));
+        builder.setPersistenceService(persistenceService(profiles, eventsOfProfile));
+        builder.setDefinitionsService(stub(DefinitionsService.class));
+        builder.setScriptExecutor(stub(ScriptExecutor.class));
         builder.setAggregateQueryBucketSize(BUCKET_SIZE);
         builder.setMaximumIdsQueryCount(MAXIMUM_IDS);
         builder.setPastEventsDisablePartitions(disablePartitions);
@@ -101,32 +176,43 @@ public class PastEventConditionESQueryBuilderTest {
     }
 
     /**
-     * A persistence service that holds {@code profiles} profiles, each with {@code eventsPerProfile} matching events.
+     * A service whose methods all return {@code null}.
      */
-    private PersistenceService persistenceService(int profiles, long eventsPerProfile) {
+    private <T> T stub(Class<T> service) {
+        return service.cast(Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{service}, (proxy, method, args) -> null));
+    }
+
+    /**
+     * A persistence service that holds {@code profiles} profiles, and {@code eventsOfProfile} gives the number of
+     * matching events of each profile.
+     */
+    private PersistenceService persistenceService(int profiles, IntToLongFunction eventsOfProfile) {
         return (PersistenceService) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{PersistenceService.class}, (proxy, method, args) -> {
             switch (method.getName()) {
                 case "getSingleValuesMetrics":
                     return Collections.singletonMap("_card", (double) profiles);
                 case "aggregateWithOptimizedQuery":
                     aggregations.incrementAndGet();
+                    if (aggregationsFail) {
+                        return null;
+                    }
                     TermsAggregate aggregate = (TermsAggregate) args[1];
                     if (args.length == 4) {
-                        return buckets(0, Math.min(profiles, (Integer) args[3]), eventsPerProfile);
+                        return buckets(0, Math.min(profiles, (Integer) args[3]), eventsOfProfile);
                     }
                     int first = aggregate.getPartition() * BUCKET_SIZE;
-                    return buckets(first, Math.min(profiles, first + BUCKET_SIZE), eventsPerProfile);
+                    return buckets(first, Math.min(profiles, first + BUCKET_SIZE), eventsOfProfile);
                 default:
                     throw new UnsupportedOperationException(method.getName());
             }
         });
     }
 
-    private Map<String, Long> buckets(int first, int last, long eventsPerProfile) {
+    private Map<String, Long> buckets(int first, int last, IntToLongFunction eventsOfProfile) {
         Map<String, Long> buckets = new LinkedHashMap<>();
         buckets.put("_filtered", (long) Math.max(0, last - first));
         for (int i = first; i < last; i++) {
-            buckets.put("profile-" + i, eventsPerProfile);
+            buckets.put("profile-" + i, eventsOfProfile.applyAsLong(i));
         }
         return buckets;
     }
