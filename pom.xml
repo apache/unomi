@@ -130,7 +130,7 @@
         <reactivex.version>2.2.19</reactivex.version>
         <graphql.java.version>14.0</graphql.java.version>
         <graphql.java.annotations.version>8.0</graphql.java.annotations.version>
-        <graphql.java.extended.scalars.version>1.0</graphql.java.extended.scalars.version>
+        <graphql.java.extended.scalars.version>24.1</graphql.java.extended.scalars.version>
         <jetty.version>9.4.58.v20250814</jetty.version>
         <checker-compat-qual.version>2.0.0</checker-compat-qual.version>
         <error_prone_annotations.version>2.50.0</error_prone_annotations.version>
