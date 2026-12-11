@@ -1,5 +1,7 @@
 # Documentation/specs available here: https://github.com/apache/infrastructure-asfyaml
 github:
+  description: "Apache Unomi"
+  homepage: https://unomi.apache.org/
   enabled_merge_buttons:
     squash: true
     squash_commit_message: PR_TITLE
@@ -18,3 +20,11 @@ github:
         - root
       restrict_deletion: true
       restrict_force_push: true
+
+notifications:
+  commits: commits@unomi.apache.org
+  issues: dev@unomi.apache.org
+  pullrequests: dev@unomi.apache.org
+  jobs: commits@unomi.apache.org
+  discussions: dev@unomi.apache.org
+  jira_options: worklog
