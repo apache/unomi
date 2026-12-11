@@ -35,12 +35,16 @@ import org.apache.unomi.scripting.ScriptExecutor;
 import org.joda.time.DateTime;
 import org.joda.time.format.DateTimeFormatter;
 import org.joda.time.format.ISODateTimeFormat;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.*;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 public class PastEventConditionESQueryBuilder implements ConditionESQueryBuilder, PastEventConditionPersistenceQueryBuilder {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(PastEventConditionESQueryBuilder.class);
 
     private DefinitionsService definitionsService;
     private PersistenceService persistenceService;
@@ -131,6 +135,7 @@ public class PastEventConditionESQueryBuilder implements ConditionESQueryBuilder
             try {
                 profileIds = getProfileIdsMatchingEventCount(eventCondition, minimumEventCount, maximumEventCount);
             } catch (UnsupportedOperationException e) {
+                LOGGER.warn("Cannot count the profiles of a past event condition without events: more than {} profiles match the event condition, the maximum number of ids query count", maximumIdsQueryCount);
                 return -1;
             }
             ConditionBuilder conditionBuilder = definitionsService.getConditionBuilder();
@@ -228,9 +233,13 @@ public class PastEventConditionESQueryBuilder implements ConditionESQueryBuilder
             // One bucket more than the maximum tells a complete aggregation from a truncated one
             Map<String, Long> eventCountByProfile = persistenceService.aggregateWithOptimizedQuery(eventCondition, new TermsAggregate("profileId"), Event.ITEM_TYPE, maximumIdsQueryCount + 1);
             if (eventCountByProfile == null) {
+                // With aggQueryThrowOnMissingDocs, the persistence service returns no result for a truncated aggregation
+                if (countDistinctProfiles(eventCondition) > maximumIdsQueryCount) {
+                    return false;
+                }
                 throw new IllegalStateException("The aggregation of the past events by profile returned no result");
             }
-            int profiles = eventCountByProfile.containsKey("_filtered") ? eventCountByProfile.size() - 1 : eventCountByProfile.size();
+            long profiles = eventCountByProfile.keySet().stream().filter(PastEventConditionESQueryBuilder::isProfileId).count();
             if (profiles > maximumIdsQueryCount) {
                 return false;
             }
@@ -239,8 +248,7 @@ public class PastEventConditionESQueryBuilder implements ConditionESQueryBuilder
         }
 
         // Get full cardinality to partition the terms aggregation
-        Map<String, Double> m = persistenceService.getSingleValuesMetrics(eventCondition, new String[]{"card"}, "profileId.keyword", Event.ITEM_TYPE);
-        long card = m.get("_card").longValue();
+        long card = countDistinctProfiles(eventCondition);
 
         int numParts = (int) (card / aggregateQueryBucketSize) + 2;
         for (int i = 0; i < numParts; i++) {
@@ -253,9 +261,26 @@ public class PastEventConditionESQueryBuilder implements ConditionESQueryBuilder
         return true;
     }
 
+    private long countDistinctProfiles(Condition eventCondition) {
+        Map<String, Double> metrics = persistenceService.getSingleValuesMetrics(eventCondition, new String[]{"card"}, "profileId.keyword", Event.ITEM_TYPE);
+        if (metrics == null || metrics.get("_card") == null) {
+            throw new IllegalStateException("The cardinality of the past events by profile returned no result");
+        }
+        return metrics.get("_card").longValue();
+    }
+
+    /**
+     * Tells a profile id from the keys that the persistence service adds to the buckets of an aggregation:
+     * {@code _filtered}, the number of matching events, and {@code _missing}, the number of matching events without a
+     * profile id. A partitioned aggregation returns {@code _missing} in each partition.
+     */
+    private static boolean isProfileId(String key) {
+        return !"_filtered".equals(key) && !"_missing".equals(key);
+    }
+
     private void acceptProfileIdsMatchingEventCount(Map<String, Long> eventCountByProfile, int minimumEventCount, int maximumEventCount, Consumer<String> profileIdConsumer) {
         for (Map.Entry<String, Long> entry : eventCountByProfile.entrySet()) {
-            if (!"_filtered".equals(entry.getKey()) && entry.getValue() >= minimumEventCount && entry.getValue() <= maximumEventCount) {
+            if (isProfileId(entry.getKey()) && entry.getValue() >= minimumEventCount && entry.getValue() <= maximumEventCount) {
                 profileIdConsumer.accept(entry.getKey());
             }
         }
