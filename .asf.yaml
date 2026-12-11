@@ -8,18 +8,25 @@ github:
     merge: false
     rebase: false
   rulesets:
+    # Raw form so Infra does not look up the root team by name. That lookup
+    # fails, and the rest of this file is then skipped. 118420 is apache/root.
     - name: "Default Branch Protection"
-      type: branch
-      branches:
-        includes:
-          - "~DEFAULT_BRANCH"
-          - "release/*"
-          - "rel/*"
-        excludes: []
-      bypass_teams:
-        - root
-      restrict_deletion: true
-      restrict_force_push: true
+      target: branch
+      enforcement: active
+      conditions:
+        ref_name:
+          include:
+            - "~DEFAULT_BRANCH"
+            - "refs/heads/release/*"
+            - "refs/heads/rel/*"
+          exclude: []
+      bypass_actors:
+        - actor_id: 118420
+          actor_type: Team
+          bypass_mode: always
+      rules:
+        - type: deletion
+        - type: non_fast_forward
 
 notifications:
   commits: commits@unomi.apache.org
