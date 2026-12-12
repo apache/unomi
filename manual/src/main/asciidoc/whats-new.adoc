@@ -11,8 +11,46 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
+[#_whats_new_4_0_1]
+=== What's new in Apache Unomi 4.0.1
+
+Apache Unomi 4.0.1 is a patch on 4.0.0. Java 17, Karaf 4.4, Elasticsearch 9, and OpenSearch 3 stay in place. Keep your search data and restart on the new build. This patch has no `unomi:migrate` step. The checks are in <<_upgrade_from_4_0_0_to_4_0_1,Upgrading from 4.0.0 to 4.0.1>>.
+
+These notes follow every change on `master` since the 4.0.0 tag, including each ticket filed for 4.0.1.
+
+==== What to re-test
+
+* Custom Groovy actions. Groovy moves from 4.0.28 to **6.0.1** (https://issues.apache.org/jira/browse/UNOMI-1083[UNOMI-1083]). Groovy 6 needs Java 17, which Unomi 4 already requires. Run each custom action after the upgrade.
+* Segments and rules that use a past event condition over many profiles. The set of profile ids stays within `maximumIdsQueryCount` (default 5000). Above that limit Unomi writes a warning and does not build a larger set (https://issues.apache.org/jira/browse/UNOMI-1086[UNOMI-1086]). Raise `org.apache.unomi.elasticsearch.maximumIdsQueryCount` or `org.apache.unomi.opensearch.maximumIdsQueryCount` when a condition needs a larger set. See <<_past_event_conditions,Past event conditions>>.
+* Rules or segments that depend on browser or device properties. Detection uses Yauaa **8.3.0** (https://issues.apache.org/jira/browse/UNOMI-1081[UNOMI-1081]). A newer detector can classify some user agents differently.
+
+==== GraphQL
+
+* A tenant public API key calls GraphQL only when `org.apache.unomi.graphql.public.api.key.access.enabled` is `true` (environment variable `UNOMI_GRAPHQL_PUBLIC_API_KEY_ACCESS_ENABLED`). The default is `false` (https://issues.apache.org/jira/browse/UNOMI-1074[UNOMI-1074]). See <<_graphql_api,GraphQL API>>.
+* A page size (`first`, `last`, or `count` on `cdp_lastEvents`) must be from 0 to 1000. A size outside that range is refused. `after` and `before` are integer positions in the list. A value that is not an integer starts at the beginning (https://issues.apache.org/jira/browse/UNOMI-1075[UNOMI-1075]). See <<_graphql_query_limits,GraphQL query limits>>.
+* A value in a GraphQL filter, and an identifier, is compared as the text you send (https://issues.apache.org/jira/browse/UNOMI-1078[UNOMI-1078]).
+* An event subscription stays on the tenant and the connection that opened it, and it ends when that connection ends (https://issues.apache.org/jira/browse/UNOMI-1077[UNOMI-1077]).
+
+==== Tenants and lookups
+
+A tenant id cannot be another tenant's id followed by an underscore and more characters. With a tenant `acme`, `acme_eu` is refused and `acme-eu` is accepted. If two such tenants already exist, Unomi logs a warning that names them (https://issues.apache.org/jira/browse/UNOMI-1076[UNOMI-1076]). See <<_multitenancy,Multi-tenancy>>.
+
+An identifier passed into a profile, event, segment, or similar lookup is compared as the text you send (https://issues.apache.org/jira/browse/UNOMI-1080[UNOMI-1080]).
+
+==== Platform versions
+
+* Apache Karaf **4.4.13**. Unomi 4.0.0 shipped 4.4.12. Jackson is **2.22.4**. Apache CXF is **3.6.13** (https://issues.apache.org/jira/browse/UNOMI-1072[UNOMI-1072], https://issues.apache.org/jira/browse/UNOMI-992[UNOMI-992]).
+* Elasticsearch Java client **9.5.7** and OpenSearch Java client **3.11.0**. The search servers stay on the 4.0.0 pins: Elasticsearch **9.4.3** and OpenSearch **3.7.0**. The client version does not have to match the server (https://issues.apache.org/jira/browse/UNOMI-1079[UNOMI-1079]).
+* Other libraries in this patch: jsoup 1.24.1 and Swagger UI 5.36.0, plus build tools and the frontend packages used to build the GraphQL UI and the web tracker. Those bumps do not add a setting. Groovy is the library to re-test (https://issues.apache.org/jira/browse/UNOMI-1083[UNOMI-1083]).
+
+==== For people who build Unomi
+
+Integration tests take less time to run (https://issues.apache.org/jira/browse/UNOMI-1082[UNOMI-1082]). That change is in the test run, not in the server you deploy.
+
 [#_whats_new_4_0]
 === What's new in Apache Unomi 4.0
+
+Patch notes for 4.0.1 are in <<_whats_new_4_0_1,What's new in Apache Unomi 4.0.1>>.
 
 Apache Unomi 4.0 keeps the runtime that shipped in Unomi 3.0 and continued through 3.1.0 (Java 17, Karaf 4.4, the Elasticsearch 9 Java API client, and persistence-based clustering) and adds operator-focused features for multi-tenant production deployments.
 

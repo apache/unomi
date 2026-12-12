@@ -118,6 +118,16 @@ org.apache.unomi.elasticsearch.defaultQueryLimit=10
 org.apache.unomi.opensearch.defaultQueryLimit=10
 ----
 
+A past event condition keeps its set of profile ids within `maximumIdsQueryCount` (5000 by default). Above that limit Unomi writes a warning and does not build a larger set. Raise the matching setting when a segment or a rule needs more profiles:
+
+[source]
+----
+# env UNOMI_ELASTICSEARCH_MAXIMUMIDSQUERYCOUNT
+org.apache.unomi.elasticsearch.maximumIdsQueryCount=5000
+# env UNOMI_OPENSEARCH_MAXIMUMIDSQUERYCOUNT
+org.apache.unomi.opensearch.maximumIdsQueryCount=5000
+----
+
 To select which search engine to use, you can:
 1. Use the appropriate configuration properties above
 2. When building from source, use the appropriate Maven profile:
@@ -783,7 +793,7 @@ GraphQL subscriptions over WebSocket are handled differently:
 * They keep the depth and complexity limits in force when the GraphQL servlet started. Restart Unomi (or the GraphQL bundle) to apply new values to them.
 * The length and body size limits do not apply to them. A subscription message is limited to 1 MB by the WebSocket buffer, and a socket must authenticate before it can run anything.
 
-Paged fields accept a page size (`first`, `last`, or `count` on `cdp_lastEvents`) from 0 to 1000; a value outside that range is refused with an error.
+Paged fields accept a page size (`first`, `last`, or `count` on `cdp_lastEvents`) from 0 to 1000; a value outside that range is refused with an error. `after` and `before` are integer positions in the list. A value that is not an integer starts at the beginning.
 
 HTTP GET may run query operations only. Mutations, subscriptions, and queries that set `createIfMissing: true` on `getProfile` (which saves a profile) must use HTTP POST with `Content-Type: application/json` (a charset parameter is fine).
 
@@ -972,6 +982,8 @@ org.apache.unomi.security.personalization.sanitizeConditions=${env:UNOMI_SECURIT
 ----
 
 ==== Groovy Actions
+
+Unomi 4.0.1 runs these scripts on Groovy 6.0.1. Unomi 4.0.0 ran them on Groovy 4.0.28. Re-test each custom action after that upgrade. See <<_upgrade_from_4_0_0_to_4_0_1,Upgrading from 4.0.0 to 4.0.1>>.
 
 Groovy actions offer the ability to define a set of actions and action types (aka action descriptors) purely from Groovy scripts defined at runtime.
 
