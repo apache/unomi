@@ -73,8 +73,7 @@
         <opensearch.rest.client.version>3.11.0</opensearch.rest.client.version>
         <httpclient5.version>5.2.1</httpclient5.version>
         <aws.sdk.version>2.28.14</aws.sdk.version>
-        <!-- 2.0.1 shares one OSGi package with CXF OpenAPI, which imports javax.validation.constraints [2.0,3). 1.1 made that scanner cast @Pattern across two class loaders. -->
-        <javax-validation.version>2.0.1.Final</javax-validation.version>
+        <javax-validation.version>1.1.0.Final</javax-validation.version>
         <commons-lang3.version>3.18.0</commons-lang3.version>
         <commons-io.version>2.20.0</commons-io.version>
         <commons-csv.version>1.9.0</commons-csv.version>

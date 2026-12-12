@@ -60,6 +60,16 @@ class ImportConfigurationOneshotUploadTest {
     }
 
     @Test
+    void invalidConfigurationIdIsRejectedWithoutWriting() throws Exception {
+        ImportConfigurationServiceEndPoint endpoint = endpointWith(new ExecutionContext("acme", null, null));
+
+        Response response = endpoint.processOneshotImportConfigurationCSV("../passwd", mock(Attachment.class));
+
+        assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+        assertFalse(Files.exists(uploadDir.resolve("acme")));
+    }
+
+    @Test
     void missingContextIsRejectedWithoutWriting() throws Exception {
         ImportConfigurationServiceEndPoint endpoint = endpointWith(null);
 
