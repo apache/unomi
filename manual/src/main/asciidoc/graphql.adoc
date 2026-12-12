@@ -47,6 +47,14 @@ GraphQL requests follow the same tenant security model as REST:
 
 See <<_multitenancy,Multi-tenancy>> for key management.
 
+==== Paging and values
+
+A connection page size (`first`, `last`, or `count` on `cdp_lastEvents`) must be from 0 to 1000. A size outside that range is refused. `after` and `before` are integer positions in the list. A value that is not an integer starts at the beginning. The limits are described with the other GraphQL settings in <<_graphql_query_limits,GraphQL query limits>>.
+
+A value in a filter, and an identifier, is compared as the text you send.
+
+An event subscription delivers events for the tenant of the connection that opened it, and it ends when that connection ends.
+
 === Multi-Tenancy Support
 
 The GraphQL API includes comprehensive multi-tenancy support, allowing different tenants to have customized GraphQL schemas based on their specific data models and property types.

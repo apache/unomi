@@ -1023,7 +1023,12 @@ Key configuration parameters from `SegmentServiceImpl`:
 
 [source]
 ----
-# Maximum number of IDs to return in a single query
+# Maximum number of profile ids a past event condition collects.
+# Above this limit Unomi writes a warning and does not build a larger set.
+# Elasticsearch: org.apache.unomi.elasticsearch.maximumIdsQueryCount
+#   env UNOMI_ELASTICSEARCH_MAXIMUMIDSQUERYCOUNT
+# OpenSearch: org.apache.unomi.opensearch.maximumIdsQueryCount
+#   env UNOMI_OPENSEARCH_MAXIMUMIDSQUERYCOUNT
 maximumIdsQueryCount = 5000
 
 # Size of each partition for aggregation queries

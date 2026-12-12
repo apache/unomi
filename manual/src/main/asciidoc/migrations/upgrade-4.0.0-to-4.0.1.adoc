@@ -1,0 +1,65 @@
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+
+[#_upgrade_from_4_0_0_to_4_0_1]
+=== From version 4.0.0 to 4.0.1
+
+Unomi 4.0.1 is a patch on 4.0.0. Keep the same Java 17 host and the same Elasticsearch 9.4.3 or OpenSearch 3.7.0 cluster, including the data already stored there. Replace the Unomi installation and restart. This patch has no `unomi:migrate` step.
+
+The same list, with the background for each item, is in <<_whats_new_4_0_1,What's new in Apache Unomi 4.0.1>>.
+
+==== Checklist
+
+. Re-test every custom Groovy action. The runtime is Groovy 6.0.1 (https://issues.apache.org/jira/browse/UNOMI-1083[UNOMI-1083]).
+. If a client calls GraphQL with a tenant public API key, set `org.apache.unomi.graphql.public.api.key.access.enabled` to `true` (`UNOMI_GRAPHQL_PUBLIC_API_KEY_ACCESS_ENABLED`). The default is `false` (https://issues.apache.org/jira/browse/UNOMI-1074[UNOMI-1074]).
+. Keep GraphQL page sizes from 0 to 1000. A `first`, `last`, or `count` outside that range is refused (https://issues.apache.org/jira/browse/UNOMI-1075[UNOMI-1075]).
+. Read the log for a warning that names two tenant ids which overlap across an underscore. Give one of them a new id. A new id of that shape is refused (https://issues.apache.org/jira/browse/UNOMI-1076[UNOMI-1076]).
+. If a past event condition matches more profiles than `maximumIdsQueryCount` (default 5000), raise `org.apache.unomi.elasticsearch.maximumIdsQueryCount` or `org.apache.unomi.opensearch.maximumIdsQueryCount` (https://issues.apache.org/jira/browse/UNOMI-1086[UNOMI-1086]).
+. Re-check rules or segments that depend on browser or device properties. Detection uses Yauaa 8.3.0 (https://issues.apache.org/jira/browse/UNOMI-1081[UNOMI-1081]).
+
+==== Versions in this patch
+
+[options="header"]
+|===
+|Piece |Version in 4.0.1
+
+|Apache Karaf
+|4.4.13 (4.0.0 shipped 4.4.12)
+
+|Jackson
+|2.22.4
+
+|Apache CXF
+|3.6.13
+
+|Elasticsearch server
+|9.4.3
+
+|Elasticsearch Java client
+|9.5.7
+
+|OpenSearch server
+|3.7.0
+
+|OpenSearch Java client
+|3.11.0
+
+|Groovy
+|6.0.1 (4.0.0 shipped 4.0.28)
+
+|Yauaa
+|8.3.0
+|===
+
+The search server pin and the Java client pin are separate. A client 9.5.7 talks to an Elasticsearch 9.4.3 cluster, and a client 3.11.0 talks to an OpenSearch 3.7.0 cluster.
