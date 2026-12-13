@@ -160,7 +160,7 @@ public class ImportConfigurationServiceEndPoint extends AbstractConfigurationSer
      * @param file the CSV file upload (multipart field)
      * @return an empty success response
      * @api.status 200 empty CSV uploaded and ready for processing.
-     * @api.status 400 empty No current tenant context.
+     * @api.status 400 empty Invalid import configuration id, or no current tenant context.
      * @api.status 500 empty Error writing the uploaded file.
      * @api.example {}
      */
