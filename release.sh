@@ -91,6 +91,8 @@ Options
   --dry-run               rollback and cancel: print what would be done, change nothing.
   --delete-tag            cancel: delete the tag instead of renaming it to TAG-rcN.
   --keep-tag              rollback: rename the tag to TAG-rcN instead of deleting it.
+  --git-revert            rollback and cancel: revert the release commits with git instead of
+                          mvn release:rollback, for example when poms changed since.
 
 Checks
   ${ALL_CHECKS}
@@ -99,6 +101,13 @@ Rollback and cancel undo, in order: the Nexus staging repository (dropped), the
 dist/dev directory (removed), the release tag, and the two maven-release-plugin
 commits on the branch (reverted in one commit). They refuse to run once the
 version is on dist/release or Maven Central. Afterwards, run the release again.
+
+The branch and the tag are restored with mvn release:rollback, using the state
+release:prepare left (kept in the work directory after release:prepare). When
+that state is gone, it is regenerated with release:prepare -DdryRun on the commit
+before the release commits, and checked against the poms of that commit. Poms
+changed on the branch since the release would be overwritten, so the script then
+stops; --git-revert reverts the release commits with git instead.
 
 They differ in what the vote needs. Rollback is for a candidate nobody voted on:
 it deletes the tag, and refuses while a vote for the version is open on dev@.
@@ -137,6 +146,7 @@ NON_INTERACTIVE=false
 VERBOSE=false
 DRY_RUN=false
 TAG_POLICY=""
+GIT_REVERT=false
 
 need_value() {
   if [ $# -lt 2 ] || [ -z "$2" ]; then
@@ -163,6 +173,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY_RUN=true; shift ;;
     --delete-tag) TAG_POLICY=delete; shift ;;
     --keep-tag) TAG_POLICY=keep; shift ;;
+    --git-revert) GIT_REVERT=true; shift ;;
     -h|--help) COMMAND=help; shift ;;
     *) echo "Unknown option: $1. Run ${SCRIPT_NAME} help." >&2; exit 2 ;;
   esac
@@ -485,6 +496,12 @@ gpg_fingerprint() {
 MVN=(mvn -B)
 RELEASE_ARGUMENTS="-Papache-release,integration-tests,!run-tests -DskipITs=true -DskipTests=true"
 RELEASE_VERSIONS=()
+# The profiles release:prepare runs with. release:rollback must use the same
+# ones, so it sees the same modules and finds a backup of each pom.
+RELEASE_PROFILES='apache-release,integration-tests,docker,!run-tests'
+# release:prepare leaves release.properties and pom.xml.releaseBackup files,
+# which release:rollback needs. release:perform deletes them, so a copy is kept here.
+RELEASE_STATE_DIR_NAME="release-plugin-state"
 
 setup_maven() {
   if [ -n "${GPG_KEY}" ]; then
@@ -954,7 +971,7 @@ do_verify_source() {
 }
 
 do_dry_run() {
-  run_in "${CHECKOUT}" "${MVN[@]}" release:prepare -DdryRun=true "${RELEASE_VERSIONS[@]}" -P 'apache-release,integration-tests,docker,!run-tests'
+  run_in "${CHECKOUT}" "${MVN[@]}" release:prepare -DdryRun=true "${RELEASE_VERSIONS[@]}" -P "${RELEASE_PROFILES}"
   # Removes release.properties and the dry-run poms, so the real prepare starts clean.
   run_in "${CHECKOUT}" "${MVN[@]}" release:clean
 }
@@ -978,8 +995,30 @@ do_prepare() {
     rm -f "${CHECKOUT}/release.properties"
     mark_done prepare-started
   fi
-  run_in "${CHECKOUT}" "${MVN[@]}" release:prepare "${RELEASE_VERSIONS[@]}" -P 'apache-release,integration-tests,docker,!run-tests'
+  run_in "${CHECKOUT}" "${MVN[@]}" release:prepare "${RELEASE_VERSIONS[@]}" -P "${RELEASE_PROFILES}"
   remote_tag_exists "${TAG}" || die "release:prepare finished but ${TAG} is not on gitbox"
+  save_release_state "${CHECKOUT}" "${WORK_DIR}/${RELEASE_STATE_DIR_NAME}"
+}
+
+# Copies release.properties and the pom.xml.releaseBackup files of a checkout.
+save_release_state() {
+  local from="$1" to="$2" file
+  rm -rf "${to}"
+  mkdir -p "${to}"
+  cp "${from}/release.properties" "${to}/"
+  (cd "${from}" && find . -name pom.xml.releaseBackup -not -path '*/target/*') | while IFS= read -r file; do
+    mkdir -p "${to}/$(dirname "${file}")"
+    cp "${from}/${file}" "${to}/${file}"
+  done
+  echo "Kept the release:prepare state for release:rollback in ${to}."
+}
+
+restore_release_state() {
+  local from="$1" to="$2" file
+  (cd "${from}" && find . -type f) | while IFS= read -r file; do
+    mkdir -p "${to}/$(dirname "${file}")"
+    cp "${from}/${file}" "${to}/${file}"
+  done
 }
 
 do_perform() {
@@ -1222,10 +1261,46 @@ print_cancel_draft() {
   out "  Vote thread: ${VOTE_THREAD}"
 }
 
+# Recreates what release:prepare left behind, with a dry run on the commit the
+# release was prepared from. The dry run builds nothing and pushes nothing.
+regenerate_release_state() {
+  local clone="$1" prepare="$2" next_version="$3" to="$4" regen
+  regen="$(make_tmp_dir)/prepared-from"
+  git -C "${clone}" worktree add --quiet --detach "${regen}" "${prepare}^"
+  # The pom sets the preparation goals to "clean install", which a -D cannot
+  # override; release.arguments reduces that build to the root pom, untested and
+  # unsigned. The plugin still reads every module, so every pom gets its backup.
+  run_in "${regen}" "${MVN[@]}" release:prepare -DdryRun=true \
+    "-Drelease.arguments=-N -DskipTests -DskipITs -Dassembly.skipAssembly=true -Dgpg.skip=true -Drat.skip=true" \
+    "-DreleaseVersion=${RELEASE_VERSION}" "-DdevelopmentVersion=${next_version}" "-Dtag=${TAG}" -P "${RELEASE_PROFILES}"
+  save_release_state "${regen}" "${to}"
+  git -C "${clone}" worktree remove --force "${regen}"
+}
+
+# The state must be for this tag, and hold the poms exactly as they were before
+# the release commit, for every pom that commit changed.
+verify_release_state() {
+  local clone="$1" prepare="$2" state="$3" file problems=0
+  grep -qx "scm.tag=${TAG}" "${state}/release.properties" \
+    || { echo "release.properties in ${state} is not for ${TAG}."; return 1; }
+  while IFS= read -r file; do
+    [ -n "${file}" ] || continue
+    if [ ! -f "${state}/${file}.releaseBackup" ]; then
+      echo "No backup of ${file}, which the release commit changed."
+      problems=$((problems + 1))
+    elif ! git -C "${clone}" show "${prepare}^:${file}" | cmp -s - "${state}/${file}.releaseBackup"; then
+      echo "The backup of ${file} differs from ${file} before the release commit."
+      problems=$((problems + 1))
+    fi
+  done < <(git -C "${clone}" diff-tree --no-commit-id --name-only -r "${prepare}" | grep -E '(^|/)pom\.xml$')
+  [ "${problems}" -eq 0 ]
+}
+
 undo_candidate() {
   local repos repo state candidates="" clone tag_target n=1 renamed_tag="" revert_commits=()
   local dist_exists=false tag_exists=false git_mode=captured svn_mode=captured tag_policy="${TAG_POLICY}"
-  local verb=rolled-back done_text="rolled back"
+  local verb=rolled-back done_text="rolled back" method="" state_dir="" state_note="" next_version line changed
+  state_dir="${WORK_DIR}/${RELEASE_STATE_DIR_NAME}"
   if [ -z "${tag_policy}" ]; then
     if [ "${COMMAND}" = cancel ]; then tag_policy=keep; else tag_policy=delete; fi
   fi
@@ -1284,7 +1359,28 @@ undo_candidate() {
   if [ -n "${ROLLBACK_PREPARE}" ]; then
     if [ -n "${ROLLBACK_NEXT}" ]; then revert_commits+=("${ROLLBACK_NEXT}"); fi
     revert_commits+=("${ROLLBACK_PREPARE}")
-    out "  ${C_YELLOW}${S_WARN}${C_RESET} branch        ${BRANCH}: revert in one commit"
+    if [ "${GIT_REVERT}" = true ]; then
+      method=git-revert
+      state_note="revert with git (--git-revert)"
+    elif [ "${tag_exists}" != true ]; then
+      # release:rollback deletes the tag as its last phase, and fails without one.
+      method=git-revert
+      state_note="revert with git: ${TAG} does not exist, which release:rollback needs"
+    else
+      method=release-rollback
+      changed="$(git -C "${clone}" diff --name-only "${revert_commits[0]}" HEAD | grep -E '(^|/)pom\.xml$' || true)"
+      if [ -n "${changed}" ]; then
+        out "  ${C_RED}${S_FAIL}${C_RESET} branch        poms changed on ${BRANCH} since the release commits:"
+        printf '%s\n' "${changed}" | sed 's/^/                    /'
+        die "mvn release:rollback would overwrite these changes with the poms from before the release. Check them, then use --git-revert to revert the release commits with git instead."
+      fi
+      if [ -f "${state_dir}/release.properties" ]; then
+        state_note="mvn release:rollback, with the state release:prepare left"
+      else
+        state_note="mvn release:rollback, with the state regenerated by a release:prepare dry run"
+      fi
+    fi
+    out "  ${C_YELLOW}${S_WARN}${C_RESET} branch        ${BRANCH}: ${state_note}"
     git -C "${clone}" log --no-walk --format='%h %s' "${revert_commits[@]}" | while IFS= read -r line; do
       note "                ${line}"
     done
@@ -1306,6 +1402,27 @@ undo_candidate() {
       out ""
       confirm "The dev@ archive has no [CANCEL] for this vote yet (new mail can take a few minutes to appear). Undo the candidate anyway?"
     fi
+  fi
+
+  if [ "${method}" = release-rollback ]; then
+    if [ ! -f "${state_dir}/release.properties" ]; then
+      state_dir="$(make_tmp_dir)/${RELEASE_STATE_DIR_NAME}"
+      if [ -n "${ROLLBACK_NEXT}" ]; then
+        next_version="$(git -C "${clone}" show "${ROLLBACK_NEXT}:pom.xml" | project_version /dev/stdin)"
+      fi
+      next_version="${next_version:-${NEXT_VERSION}}"
+      note "regenerating the release:prepare state (a dry run, builds and pushes nothing)..."
+      if ! ( plain_mode; ERR_LEVEL=${BASH_SUBSHELL}; regenerate_release_state "${clone}" "${ROLLBACK_PREPARE}" "${next_version}" "${state_dir}" ) \
+          >> "${RUN_LOG_DIR}/actions.log" 2>&1 < /dev/null; then
+        tail -n 20 "${RUN_LOG_DIR}/actions.log" | sed 's/^/    /' >&2
+        die "Could not regenerate the release:prepare state. Use --git-revert to revert the release commits with git instead."
+      fi
+    fi
+    if ! line="$(verify_release_state "${clone}" "${ROLLBACK_PREPARE}" "${state_dir}")"; then
+      printf '%s\n' "${line}" | sed 's/^/    /' >&2
+      die "The release:prepare state does not match the release commit. Use --git-revert to revert the release commits with git instead."
+    fi
+    out "  ${C_GREEN}${S_OK}${C_RESET} state         $(pretty_path "${state_dir}") matches the poms before ${ROLLBACK_PREPARE:0:9}"
   fi
 
   if ! GIT_TERMINAL_PROMPT=0 git -C "${clone}" push --dry-run --quiet origin "HEAD:refs/heads/${BRANCH}" >/dev/null 2>&1; then
@@ -1340,9 +1457,23 @@ undo_candidate() {
       act "keep the candidate's commit as tag ${renamed_tag}" "${git_mode}" \
         git -C "${clone}" push origin "${tag_target}:refs/tags/${renamed_tag}"
     fi
-    act "delete tag ${TAG}" "${git_mode}" git -C "${clone}" push origin ":refs/tags/${TAG}"
+    # release:rollback deletes the tag itself.
+    if [ "${method}" != release-rollback ]; then
+      act "delete tag ${TAG}" "${git_mode}" git -C "${clone}" push origin ":refs/tags/${TAG}"
+    fi
   fi
-  if [ ${#revert_commits[@]} -gt 0 ]; then
+  if [ "${method}" = release-rollback ]; then
+    restore_release_state "${state_dir}" "${clone}"
+    act "restore the poms, commit and push ${BRANCH}, and delete tag ${TAG} with mvn release:rollback" "${git_mode}" \
+      run_in "${clone}" "${MVN[@]}" release:rollback -P "${RELEASE_PROFILES}"
+    if [ "${DRY_RUN}" != true ]; then
+      [ "$(project_version "${clone}/pom.xml")" = "${RELEASE_VERSION}-SNAPSHOT" ] \
+        || die "After release:rollback, ${BRANCH} is not at ${RELEASE_VERSION}-SNAPSHOT. Check ${BRANCH} by hand."
+      [ "$(git ls-remote --heads "${GITBOX_URL}" "refs/heads/${BRANCH}" | awk '{ print $1 }')" = "$(git -C "${clone}" rev-parse HEAD)" ] \
+        || die "release:rollback did not push ${BRANCH} to gitbox. Check ${BRANCH} by hand."
+      ! remote_tag_exists "${TAG}" || die "release:rollback left ${TAG} on gitbox. Delete it by hand."
+    fi
+  elif [ "${method}" = git-revert ]; then
     if ! act "revert the release commits" captured git -C "${clone}" revert --no-commit "${revert_commits[@]}"; then
       die "The release commits do not revert cleanly on ${BRANCH}. Nothing was pushed to ${BRANCH}; restore ${RELEASE_VERSION}-SNAPSHOT by hand."
     fi
