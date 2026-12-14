@@ -1522,6 +1522,10 @@ undo_candidate() {
   if [ -d "${WORK_DIR}" ]; then
     archived="${WORK_DIR}.${verb}-$(date +%Y%m%d-%H%M%S)"
     mv "${WORK_DIR}" "${archived}"
+    # This run's logs moved with it: keep writing to them there.
+    RUN_LOG_DIR="${archived}${RUN_LOG_DIR#"${WORK_DIR}"}"
+    RUN_LOG="${archived}${RUN_LOG#"${WORK_DIR}"}"
+    STEPS_LOG_DIR="${RUN_LOG_DIR}"
   fi
   out "${C_GREEN}${S_OK}${C_RESET} ${C_BOLD}Release candidate ${RELEASE_VERSION} ${done_text}${C_RESET}"
   if [ -n "${archived}" ]; then
