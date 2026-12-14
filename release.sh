@@ -460,18 +460,33 @@ remote_tag_exists() {
   [ -n "$(git ls-remote --tags "${GITBOX_URL}" "refs/tags/$1")" ]
 }
 
+# Succeeds when svn can authenticate to dist.apache.org without asking anything:
+# a password from SVN_PASSWORD, or one svn keeps in its own files. A password in
+# the macOS keychain or another desktop store may need the store unlocked, so it
+# does not count: svn then runs attached to the terminal.
 svn_has_credentials() {
+  local cached
   if [ -n "${SVN_USERNAME}" ] && [ -n "${SVN_PASSWORD:-}" ]; then return 0; fi
-  svn auth dist.apache.org 2>/dev/null | grep 'Username:' >/dev/null
+  cached="$(svn auth dist.apache.org 2>/dev/null || true)"
+  printf '%s\n' "${cached}" | grep 'Username:' >/dev/null \
+    && ! printf '%s\n' "${cached}" | grep -E 'Password cache: (keychain|gnome-keyring|kwallet|gpg-agent)' >/dev/null
+}
+
+svn_store_credentials() {
+  svn auth dist.apache.org 2>/dev/null | grep -E 'Password cache: (keychain|gnome-keyring|kwallet|gpg-agent)' >/dev/null
 }
 
 # Writes with svn. Credentials come from --svn-username and SVN_PASSWORD.
+# svn commands that need credentials. --non-interactive would also stop svn from
+# reading a password kept in the macOS keychain, so without a terminal it runs
+# with its input closed instead: it then cannot prompt either.
 svn_write() {
   local args=()
-  if [ "${NON_INTERACTIVE}" = true ]; then args+=(--non-interactive); fi
   if [ -n "${SVN_USERNAME}" ]; then args+=(--username "${SVN_USERNAME}"); fi
   if [ -n "${SVN_PASSWORD:-}" ]; then
-    printf '%s' "${SVN_PASSWORD}" | svn "$@" ${args[@]+"${args[@]}"} --password-from-stdin
+    printf '%s' "${SVN_PASSWORD}" | svn "$@" ${args[@]+"${args[@]}"} --password-from-stdin --non-interactive
+  elif [ "${NON_INTERACTIVE}" = true ]; then
+    svn "$@" ${args[@]+"${args[@]}"} < /dev/null
   else
     svn "$@" ${args[@]+"${args[@]}"}
   fi
@@ -817,6 +832,8 @@ check_svn_auth() {
   elif svn_has_credentials; then
     SVN_MAY_PROMPT=false
     ok svn-auth "cached credentials for dist.apache.org"
+  elif svn_store_credentials; then
+    fail_or_warn svn-auth "the dist.apache.org password is in a desktop keychain, which svn may not read without a terminal; set SVN_PASSWORD for unattended runs"
   else
     fail_or_warn svn-auth "no svn credentials for dist.apache.org; pass --svn-username and set SVN_PASSWORD"
   fi
@@ -1176,11 +1193,13 @@ act() {
   fi
   if [ "${status}" -eq 0 ]; then
     out "  ${C_GREEN}${S_OK}${C_RESET} ${description}"
-  else
-    err "  ${C_RED}${S_FAIL} ${description}${C_RESET}"
-    tail -n 15 "${RUN_LOG_DIR}/actions.log" | sed 's/^/    /' >&2
+    return 0
   fi
-  return "${status}"
+  err "  ${C_RED}${S_FAIL} ${description}${C_RESET}"
+  tail -n 15 "${RUN_LOG_DIR}/actions.log" | sed 's/^/    /' >&2
+  err ""
+  err "  ${C_DIM}Full log:${C_RESET} $(pretty_path "${RUN_LOG_DIR}/actions.log")"
+  die "Could not ${description}; the steps after it were not run. Fix the cause and run the same command again: it only undoes what is still there."
 }
 
 # Finds the two release commits on the branch, if the branch still carries them.
@@ -1429,6 +1448,15 @@ undo_candidate() {
     git_mode=terminal
   fi
   if ! svn_has_credentials; then svn_mode=terminal; fi
+  # Without a terminal nothing can ask for a password: stop before changing anything.
+  if [ "${NON_INTERACTIVE}" = true ] && [ "${DRY_RUN}" != true ]; then
+    if [ "${dist_exists}" = true ] && [ "${svn_mode}" = terminal ]; then
+      die "svn may need to ask for the dist.apache.org password, which --non-interactive does not allow. Set SVN_USERNAME and SVN_PASSWORD, or run without --non-interactive. Nothing was changed."
+    fi
+    if [ "${git_mode}" = terminal ]; then
+      die "git cannot push to gitbox without asking for credentials, which --non-interactive does not allow. Nothing was changed."
+    fi
+  fi
 
   if [ "${DRY_RUN}" != true ]; then
     out ""
@@ -1474,9 +1502,8 @@ undo_candidate() {
       ! remote_tag_exists "${TAG}" || die "release:rollback left ${TAG} on gitbox. Delete it by hand."
     fi
   elif [ "${method}" = git-revert ]; then
-    if ! act "revert the release commits" captured git -C "${clone}" revert --no-commit "${revert_commits[@]}"; then
-      die "The release commits do not revert cleanly on ${BRANCH}. Nothing was pushed to ${BRANCH}; restore ${RELEASE_VERSION}-SNAPSHOT by hand."
-    fi
+    act "revert the release commits (nothing is pushed if they do not revert cleanly)" captured \
+      git -C "${clone}" revert --no-commit "${revert_commits[@]}"
     if [ "${DRY_RUN}" != true ]; then
       [ "$(project_version "${clone}/pom.xml")" = "${RELEASE_VERSION}-SNAPSHOT" ] \
         || die "After the revert, the version is not ${RELEASE_VERSION}-SNAPSHOT. Nothing was pushed to ${BRANCH}; fix it by hand."
