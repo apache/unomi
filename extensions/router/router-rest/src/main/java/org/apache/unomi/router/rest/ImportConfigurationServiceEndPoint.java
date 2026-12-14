@@ -33,7 +33,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.validation.constraints.NotNull;
-import javax.validation.constraints.Pattern;
 import javax.ws.rs.Consumes;
 import javax.ws.rs.POST;
 import javax.ws.rs.Path;
@@ -47,6 +46,7 @@ import java.nio.file.Paths;
 import java.security.KeyManagementException;
 import java.security.KeyStoreException;
 import java.security.NoSuchAlgorithmException;
+import java.util.regex.Pattern;
 
 import java.util.List;
 
@@ -63,6 +63,12 @@ import java.util.List;
 public class ImportConfigurationServiceEndPoint extends AbstractConfigurationServiceEndpoint<ImportConfiguration> {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ImportConfigurationServiceEndPoint.class.getName());
+
+    /**
+     * Checked in the method, not with {@code javax.validation.constraints.Pattern}. CXF OpenAPI
+     * casts that annotation to its own copy of the class, and that copy is not the one this bundle loads.
+     */
+    private static final Pattern IMPORT_CONFIG_ID = Pattern.compile("^[a-zA-Z0-9_.\\-]{1,255}$");
 
     @Reference
     public void setConfigSharingService(ConfigSharingService configSharingService) {
@@ -154,7 +160,7 @@ public class ImportConfigurationServiceEndPoint extends AbstractConfigurationSer
      * @param file the CSV file upload (multipart field)
      * @return an empty success response
      * @api.status 200 empty CSV uploaded and ready for processing.
-     * @api.status 400 empty No current tenant context.
+     * @api.status 400 empty Invalid import configuration id, or no current tenant context.
      * @api.status 500 empty Error writing the uploaded file.
      * @api.example {}
      */
@@ -162,8 +168,12 @@ public class ImportConfigurationServiceEndPoint extends AbstractConfigurationSer
     @Path("/oneshot")
     @Consumes(MediaType.MULTIPART_FORM_DATA)
     @Produces(MediaType.APPLICATION_JSON)
-    public Response processOneshotImportConfigurationCSV(@Multipart(value = "importConfigId") @NotNull @Pattern(regexp = "^[a-zA-Z0-9_.\\-]{1,255}$") String importConfigId,
+    public Response processOneshotImportConfigurationCSV(@Multipart(value = "importConfigId") @NotNull String importConfigId,
                                                          @Multipart(value = "file") Attachment file) {
+        if (importConfigId == null || !IMPORT_CONFIG_ID.matcher(importConfigId).matches()) {
+            LOGGER.warn("One-shot import refused: invalid configuration id");
+            return Response.status(Response.Status.BAD_REQUEST).build();
+        }
         ExecutionContext context = executionContextManager.getCurrentContext();
         if (context == null || context.getTenantId() == null || context.getTenantId().trim().isEmpty()) {
             LOGGER.warn("One-shot import refused: no current tenant");

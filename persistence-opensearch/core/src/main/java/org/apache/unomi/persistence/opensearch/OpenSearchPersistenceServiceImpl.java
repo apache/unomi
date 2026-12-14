@@ -33,6 +33,7 @@ import org.apache.hc.client5.http.impl.auth.BasicCredentialsProvider;
 import org.apache.hc.client5.http.impl.nio.PoolingAsyncClientConnectionManager;
 import org.apache.hc.client5.http.impl.nio.PoolingAsyncClientConnectionManagerBuilder;
 import org.apache.hc.client5.http.ssl.ClientTlsStrategyBuilder;
+import org.apache.hc.client5.http.ssl.HostnameVerificationPolicy;
 import org.apache.hc.client5.http.ssl.NoopHostnameVerifier;
 import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.nio.ssl.TlsStrategy;
@@ -495,10 +496,13 @@ public class OpenSearchPersistenceServiceImpl implements PersistenceService, Syn
         transportBuilder.setHttpClientConfigCallback(httpClientBuilder -> {
             if (sslTrustAllCertificates) {
                 try {
+                    // HttpClient 5.4+ still runs the JDK name check when a verifier is set
+                    // (policy BOTH). CLIENT keeps only this verifier, which is what trust-all means.
                     TlsStrategy tlsStrategy = ClientTlsStrategyBuilder.create()
                             .setSslContext(SSLContextBuilder.create()
                                     .loadTrustMaterial((chain, authType) -> true)  // Trust all
                                     .build())
+                            .setHostVerificationPolicy(HostnameVerificationPolicy.CLIENT)
                             .setHostnameVerifier(NoopHostnameVerifier.INSTANCE)
                             .build();
 
