@@ -511,6 +511,10 @@ public class EventServiceImpl implements EventService {
     }
 
     public boolean hasEventAlreadyBeenRaised(Event event, boolean session) {
+        if (session && event.getSessionId() == null) {
+            // A request can run without a session, and its events were raised in no session
+            return false;
+        }
         // A lookup needs plain values. Without one, a rule that runs once does not run for this event.
         if (ConditionContextHelper.hasContextualParameter(Arrays.asList(
                 session ? event.getSessionId() : event.getProfileId(), event.getEventType(),
