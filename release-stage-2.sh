@@ -17,47 +17,13 @@
 #    limitations under the License.
 #
 ################################################################################
-echo Prepare staging 2 of release process...
-if [ $# -eq 0 ]
-  then
-    echo "Please use arguments RELEASE_VERSION NEXUS_REPOSITORY_ID. Ex: ./release-stage-2.sh 2.1.0 orgapacheunomi-1033"
-    exit 1
+# Kept for the old usage. ./release.sh run finds and closes the staging
+# repository itself, then runs this stage.
+if [ $# -lt 2 ]; then
+  echo "Please use arguments RELEASE_VERSION NEXUS_REPOSITORY_ID [release.sh options]. Ex: ./release-stage-2.sh 2.1.0 orgapacheunomi-1033"
+  exit 1
 fi
-set -e
-# keep track of the last executed command
-trap 'last_command=$current_command; current_command=$BASH_COMMAND' DEBUG
-# echo an error message before exiting
-trap 'echo "\"${last_command}\" command filed with exit code $?."' EXIT
-
-export RELEASE_VERSION=$1
-export REPO_ID=$2
-pushd target/release/$RELEASE_VERSION
-svn checkout https://dist.apache.org/repos/dist/dev/unomi unomi-dev
-cd unomi-dev
-mkdir $RELEASE_VERSION
-cd $RELEASE_VERSION
-
-wget https://repository.apache.org/content/repositories/$REPO_ID/org/apache/unomi/unomi-root/$RELEASE_VERSION/unomi-root-$RELEASE_VERSION-source-release.zip
-wget https://repository.apache.org/content/repositories/$REPO_ID/org/apache/unomi/unomi-root/$RELEASE_VERSION/unomi-root-$RELEASE_VERSION-source-release.zip.asc
-wget https://repository.apache.org/content/repositories/$REPO_ID/org/apache/unomi/unomi/$RELEASE_VERSION/unomi-$RELEASE_VERSION.tar.gz
-wget https://repository.apache.org/content/repositories/$REPO_ID/org/apache/unomi/unomi/$RELEASE_VERSION/unomi-$RELEASE_VERSION.tar.gz.asc
-wget https://repository.apache.org/content/repositories/$REPO_ID/org/apache/unomi/unomi/$RELEASE_VERSION/unomi-$RELEASE_VERSION.zip
-wget https://repository.apache.org/content/repositories/$REPO_ID/org/apache/unomi/unomi/$RELEASE_VERSION/unomi-$RELEASE_VERSION.zip.asc
-
-mv unomi-root-$RELEASE_VERSION-source-release.zip unomi-$RELEASE_VERSION-src.zip
-mv unomi-root-$RELEASE_VERSION-source-release.zip.asc unomi-$RELEASE_VERSION-src.zip.asc
-shasum -a 512 unomi-$RELEASE_VERSION-src.zip > unomi-$RELEASE_VERSION-src.zip.sha512
-
-mv unomi-$RELEASE_VERSION.zip unomi-$RELEASE_VERSION-bin.zip
-mv unomi-$RELEASE_VERSION.zip.asc unomi-$RELEASE_VERSION-bin.zip.asc
-shasum -a 512 unomi-$RELEASE_VERSION-bin.zip > unomi-$RELEASE_VERSION-bin.zip.sha512
-
-mv unomi-$RELEASE_VERSION.tar.gz unomi-$RELEASE_VERSION-bin.tar.gz
-mv unomi-$RELEASE_VERSION.tar.gz.asc unomi-$RELEASE_VERSION-bin.tar.gz.asc
-shasum -a 512 unomi-$RELEASE_VERSION-bin.tar.gz > unomi-$RELEASE_VERSION-bin.tar.gz.sha512
-
-cd ..
-svn add $RELEASE_VERSION
-
-svn commit -m "Apache $RELEASE_VERSION Release (for PMC voting)"
-popd
+version="$1"
+repo_id="$2"
+shift 2
+exec "$(dirname "$0")/release.sh" stage-2 --version "${version}" --repo-id "${repo_id}" "$@"

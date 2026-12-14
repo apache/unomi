@@ -21,9 +21,15 @@
 UI_USE_COLOR=0
 UI_SPINNER_PID=""
 
+# Terminal detection (NO_COLOR, TERM=dumb, UTF-8 symbols) is shared with build.sh
+# and release.sh.
+# shellcheck source=../../scripts/lib/ui.sh disable=SC1091
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/lib/ui.sh"
+
 ui_init() {
+    ui_detect
     UI_USE_COLOR=0
-    if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ -z "${CI:-}" ]; then
+    if [ -n "$C_RESET" ] && [ -z "${CI:-}" ]; then
         UI_USE_COLOR=1
     fi
 }
@@ -192,11 +198,10 @@ ui_spinner_start() {
     fi
     ui_spinner_cleanup
     (
-        local spin='|/-\'
         local i=0
         while true; do
             ui__cyn
-            printf '\r  %s %s' "${spin:i%4:1}" "$message"
+            printf '\r  %s %s' "${SPINNER[i % ${#SPINNER[@]}]}" "$message"
             ui__reset
             i=$((i + 1))
             sleep 0.12
