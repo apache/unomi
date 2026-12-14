@@ -5,7 +5,7 @@ name: Publish Javadoc and snapshots
 
 on:
   push:
-    branches: [unomi-3.0.x]
+    branches: [unomi-3.x]
   workflow_dispatch:
 
 env:
