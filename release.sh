@@ -55,7 +55,9 @@ STATS_FILE="${UNOMI_RELEASE_STATS:-${XDG_STATE_HOME:-${HOME}/.local/state}/unomi
 # Runs of a step kept for its estimate.
 STATS_WINDOW=5
 
-ALL_CHECKS="tools java docker disk version branch snapshots tag git-push published staged staging maven-settings gpg keys svn-auth jira ci workdir"
+ALL_CHECKS="tools java docker disk version branch snapshots tag git-push published staged staging vote maven-settings gpg keys svn-auth jira ci workdir"
+LISTS_API="https://lists.apache.org/api/stats.lua?list=dev&domain=unomi.apache.org"
+LISTS_THREAD_URL="https://lists.apache.org/thread"
 
 usage() {
   cat <<EOF
@@ -67,7 +69,8 @@ Commands
   stage-1    check, build, verify the source release, tag and deploy to Nexus.
   close      Close the open Unomi staging repository so its files can be downloaded.
   stage-2    Copy the closed staging files to dist/dev for the vote.
-  rollback   Undo a cancelled release candidate so the version can be released again.
+  rollback   Undo a candidate that never went to a vote (a run that failed or was stopped).
+  cancel     Undo a candidate whose vote was cancelled or failed, keeping its tag as TAG-rcN.
   stats      Show the step durations recorded on this machine. No --version needed.
   help       Show this help.
 
@@ -85,17 +88,24 @@ Options
   --yes                   Answer yes to the confirmation.
   --non-interactive       Never prompt. Fail instead when an answer or a credential is missing.
   --verbose               Stream every command's output instead of a progress line.
-  --dry-run               rollback only: print what would be done, change nothing.
-  --delete-tag            rollback only: delete the tag instead of renaming it to TAG-rcN.
+  --dry-run               rollback and cancel: print what would be done, change nothing.
+  --delete-tag            cancel: delete the tag instead of renaming it to TAG-rcN.
+  --keep-tag              rollback: rename the tag to TAG-rcN instead of deleting it.
 
 Checks
   ${ALL_CHECKS}
 
-Rollback undoes, in order: the Nexus staging repository (dropped), the dist/dev
-directory (removed), the release tag (renamed to TAG-rcN, as was done for
-4.0.0-rc1), and the two maven-release-plugin commits on the branch (reverted in
-one commit). It refuses to run once the version is on dist/release or Maven
-Central. Afterwards, run the same release command again.
+Rollback and cancel undo, in order: the Nexus staging repository (dropped), the
+dist/dev directory (removed), the release tag, and the two maven-release-plugin
+commits on the branch (reverted in one commit). They refuse to run once the
+version is on dist/release or Maven Central. Afterwards, run the release again.
+
+They differ in what the vote needs. Rollback is for a candidate nobody voted on:
+it deletes the tag, and refuses while a vote for the version is open on dev@.
+Cancel is for a candidate that went to a vote: it keeps the tag as TAG-rcN, as
+was done for 4.0.0-rc1, because the vote thread refers to it. It needs a [VOTE]
+thread on dev@, and prints a draft [CANCEL] email when the archive has no
+[CANCEL] or [RESULT] for it yet. The script never sends email.
 
 Progress estimates use the median of the last ${STATS_WINDOW} complete runs of each step on
 the same hardware, recorded in ${STATS_FILE}
@@ -126,7 +136,7 @@ ASSUME_YES=false
 NON_INTERACTIVE=false
 VERBOSE=false
 DRY_RUN=false
-DELETE_TAG=false
+TAG_POLICY=""
 
 need_value() {
   if [ $# -lt 2 ] || [ -z "$2" ]; then
@@ -151,14 +161,15 @@ while [ $# -gt 0 ]; do
     --non-interactive) NON_INTERACTIVE=true; shift ;;
     --verbose) VERBOSE=true; shift ;;
     --dry-run) DRY_RUN=true; shift ;;
-    --delete-tag) DELETE_TAG=true; shift ;;
+    --delete-tag) TAG_POLICY=delete; shift ;;
+    --keep-tag) TAG_POLICY=keep; shift ;;
     -h|--help) COMMAND=help; shift ;;
     *) echo "Unknown option: $1. Run ${SCRIPT_NAME} help." >&2; exit 2 ;;
   esac
 done
 
 case "${COMMAND}" in
-  check|run|stage-1|close|stage-2|rollback|stats) ;;
+  check|run|stage-1|close|stage-2|rollback|cancel|stats) ;;
   help|-h|--help) usage; exit 0 ;;
   *) echo "Unknown command: ${COMMAND}. Run ${SCRIPT_NAME} help." >&2; exit 2 ;;
 esac
@@ -608,7 +619,7 @@ check_disk() {
 
 check_tag() {
   if remote_tag_exists "${TAG}"; then
-    fail tag "${TAG} already exists on gitbox; roll back the earlier candidate first"
+    fail tag "${TAG} already exists on gitbox; undo the earlier candidate first (cancel, or rollback if it never went to a vote)"
   else
     ok tag "${TAG} is free"
   fi
@@ -636,11 +647,56 @@ check_published() {
   fi
 }
 
+# The dev@ threads about this version, oldest first, one per line:
+# KIND<TAB>THREAD_ID<TAB>SUBJECT, where KIND is vote, cancel or result.
+# Replies are left out. Fails when the archive cannot be read.
+vote_threads() {
+  command -v python3 >/dev/null 2>&1 || return 1
+  curl -fsS --max-time 30 "${LISTS_API}&d=lte=365d&q=%22Unomi%20${RELEASE_VERSION}%22" 2>/dev/null \
+    | python3 -I -c '
+import json, re, sys
+version = re.escape(sys.argv[1])
+data = json.load(sys.stdin)
+for e in sorted(data.get("emails", []), key=lambda e: e.get("epoch", 0)):
+    subject = " ".join(e.get("subject", "").split())
+    if re.match(r"(re|fwd?|aw)\s*:", subject, re.I):
+        continue
+    if not re.search(r"\bUnomi " + version + r"(?![0-9.])", subject) or re.search(r"tracker", subject, re.I):
+        continue
+    upper = subject.upper()
+    kind = "cancel" if "[CANCEL]" in upper else "result" if "[RESULT]" in upper else "vote" if "[VOTE]" in upper else ""
+    if kind:
+        print(kind + "\t" + e.get("mid", "") + "\t" + subject)
+' "${RELEASE_VERSION}"
+}
+
+# Prints "votes closed" counts after reading the archive, or fails.
+vote_counts() {
+  local threads votes closed
+  threads="$(vote_threads)" || return 1
+  votes="$(printf '%s\n' "${threads}" | grep -c '^vote' || true)"
+  closed="$(printf '%s\n' "${threads}" | grep -c -e '^cancel' -e '^result' || true)"
+  echo "${votes} ${closed}"
+}
+
+check_vote() {
+  local counts
+  if ! counts="$(vote_counts)"; then
+    warn vote "could not read the dev@ archive (needs curl and python3)"
+  elif [ "${counts% *}" -gt "${counts#* }" ]; then
+    fail vote "a vote for ${RELEASE_VERSION} is open on dev@; cancel it first (${SCRIPT_NAME} cancel --version ${RELEASE_VERSION})"
+  elif [ "${counts% *}" -gt 0 ]; then
+    ok vote "${counts% *} earlier vote(s) for ${RELEASE_VERSION} on dev@, all closed"
+  else
+    ok vote "no vote for ${RELEASE_VERSION} on dev@ yet"
+  fi
+}
+
 check_staged() {
   if ! svn_path_exists "${DIST_DEV_URL}"; then
     fail staged "cannot read ${DIST_DEV_URL}"
   elif svn_path_exists "${DIST_DEV_URL}/${RELEASE_VERSION}"; then
-    fail staged "${DIST_DEV_URL}/${RELEASE_VERSION} exists; roll back the earlier candidate first"
+    fail staged "${DIST_DEV_URL}/${RELEASE_VERSION} exists; undo the earlier candidate first (cancel, or rollback if it never went to a vote)"
   else
     ok staged "nothing for ${RELEASE_VERSION} on dist/dev"
   fi
@@ -830,7 +886,7 @@ run_checks() {
     if [ -f "${CHECKOUT}/pom.xml" ]; then PROBE="${CHECKOUT}"; fi
     names="version java docker disk git-push maven-settings gpg keys svn-auth published workdir"
   else
-    names="version branch java snapshots docker disk tag git-push published staged staging maven-settings gpg keys svn-auth jira ci workdir"
+    names="version branch java snapshots docker disk tag git-push published staged staging vote maven-settings gpg keys svn-auth jira ci workdir"
   fi
   for name in ${names}; do
     run_check "${name}"
@@ -1053,7 +1109,7 @@ print_summary() {
   out "  ${C_DIM}tag${C_RESET}          ${TAG} on ${BRANCH}"
   out "  ${C_DIM}staging${C_RESET}      ${NEXUS_URL}/content/repositories/${REPO_ID}/ ${C_DIM}(closed, not released)${C_RESET}"
   out "  ${C_DIM}vote files${C_RESET}   ${DIST_DEV_URL}/${RELEASE_VERSION}/"
-  out "  ${C_DIM}if the vote fails${C_RESET}  ${SCRIPT_NAME} rollback --version ${RELEASE_VERSION}"
+  out "  ${C_DIM}if the vote fails${C_RESET}  ${SCRIPT_NAME} cancel --version ${RELEASE_VERSION}"
 }
 
 # ---------------------------------------------------------------------------
@@ -1114,14 +1170,72 @@ find_release_commits() {
   done < <(git -C "${clone}" rev-list --parents --ancestry-path "${ROLLBACK_PREPARE}..HEAD" | awk '{ print $1, $2 }')
 }
 
-rollback() {
+# Shows the vote threads and enforces what each command needs: cancel needs a
+# vote, rollback refuses an open one. Sets VOTE_SUBJECT and VOTE_CLOSED.
+VOTE_SUBJECT=""
+VOTE_THREAD=""
+VOTE_CLOSED=false
+
+check_vote_state() {
+  local threads kind mid subject votes=0 closed=0
+  section "Vote on dev@"
+  if ! threads="$(vote_threads)"; then
+    if [ "${COMMAND}" = cancel ]; then
+      die "Could not read the dev@ archive at lists.apache.org (needs curl and python3). Check the vote thread by hand, then use rollback --keep-tag."
+    fi
+    out "  ${C_YELLOW}${S_WARN}${C_RESET} could not read the dev@ archive; make sure no vote for ${RELEASE_VERSION} is open"
+    return
+  fi
+  while IFS=$'\t' read -r kind mid subject; do
+    [ -n "${kind}" ] || continue
+    case "${kind}" in
+      vote) votes=$((votes + 1)); VOTE_SUBJECT="${subject}"; VOTE_THREAD="${LISTS_THREAD_URL}/${mid}" ;;
+      *) closed=$((closed + 1)) ;;
+    esac
+    out "  ${C_DIM}${S_DOT}${C_RESET} ${subject}  ${C_DIM}${LISTS_THREAD_URL}/${mid}${C_RESET}"
+  done <<< "${threads}"
+  if [ "${votes}" -eq 0 ]; then
+    out "  ${C_DIM}${S_DOT} no [VOTE] thread for ${RELEASE_VERSION}${C_RESET}"
+  fi
+  if [ "${closed}" -ge "${votes}" ]; then VOTE_CLOSED=true; fi
+
+  if [ "${COMMAND}" = cancel ] && [ "${votes}" -eq 0 ]; then
+    die "No [VOTE] thread for ${RELEASE_VERSION} on dev@, so there is no vote to cancel. For a candidate that never went to a vote, use: ${SCRIPT_NAME} rollback --version ${RELEASE_VERSION}"
+  fi
+  if [ "${COMMAND}" = rollback ] && [ "${VOTE_CLOSED}" != true ]; then
+    die "The vote on ${RELEASE_VERSION} is still open on dev@. Use: ${SCRIPT_NAME} cancel --version ${RELEASE_VERSION}"
+  fi
+}
+
+# The [CANCEL] email to send when the archive has none yet. Printed, never sent.
+print_cancel_draft() {
+  local tag_note="${1}"
+  section "Draft email" "send it to dev@unomi.apache.org; the script never sends email"
+  out "  Subject: [CANCEL]${VOTE_SUBJECT}"
+  out ""
+  out "  The vote for Apache Unomi ${RELEASE_VERSION} is cancelled: <reason>."
+  out ""
+  out "  The staging repository and the dist/dev files are removed, the release"
+  out "  commits are reverted, and ${tag_note}."
+  out "  A new release candidate will follow."
+  out ""
+  out "  Vote thread: ${VOTE_THREAD}"
+}
+
+undo_candidate() {
   local repos repo state candidates="" clone tag_target n=1 renamed_tag="" revert_commits=()
-  local dist_exists=false tag_exists=false git_mode=captured svn_mode=captured
+  local dist_exists=false tag_exists=false git_mode=captured svn_mode=captured tag_policy="${TAG_POLICY}"
+  local verb=rolled-back done_text="rolled back"
+  if [ -z "${tag_policy}" ]; then
+    if [ "${COMMAND}" = cancel ]; then tag_policy=keep; else tag_policy=delete; fi
+  fi
+  if [ "${COMMAND}" = cancel ]; then verb=cancelled; done_text="cancelled"; fi
 
   if svn_path_exists "${DIST_RELEASE_URL}/${RELEASE_VERSION}" \
      || url_exists "${CENTRAL_URL}/org/apache/unomi/unomi-root/${RELEASE_VERSION}/unomi-root-${RELEASE_VERSION}.pom"; then
     die "${RELEASE_VERSION} is already released. A release cannot be rolled back; release a new version instead."
   fi
+  check_vote_state
 
   section "What exists for ${RELEASE_VERSION}"
   if [ -n "${REPO_ID}" ]; then
@@ -1153,7 +1267,7 @@ rollback() {
 
   if remote_tag_exists "${TAG}"; then
     tag_exists=true
-    if [ "${DELETE_TAG}" = true ]; then
+    if [ "${tag_policy}" = delete ]; then
       out "  ${C_YELLOW}${S_WARN}${C_RESET} tag           ${TAG} ${S_ARROW} deleted"
     else
       while remote_tag_exists "${TAG}-rc${n}"; do n=$((n + 1)); done
@@ -1178,8 +1292,20 @@ rollback() {
 
   if [ -z "${candidates// /}" ] && [ "${dist_exists}" != true ] && [ "${tag_exists}" != true ] && [ ${#revert_commits[@]} -eq 0 ]; then
     out ""
-    out "${C_GREEN}${S_OK}${C_RESET} Nothing to roll back on Nexus, dist.apache.org or gitbox."
+    out "${C_GREEN}${S_OK}${C_RESET} Nothing to undo on Nexus, dist.apache.org or gitbox."
     return
+  fi
+
+  if [ "${COMMAND}" = cancel ] && [ "${VOTE_CLOSED}" != true ]; then
+    if [ -n "${renamed_tag}" ]; then
+      print_cancel_draft "the candidate is kept as tag ${renamed_tag}"
+    else
+      print_cancel_draft "the tag ${TAG} is deleted"
+    fi
+    if [ "${DRY_RUN}" != true ]; then
+      out ""
+      confirm "The dev@ archive has no [CANCEL] for this vote yet (new mail can take a few minutes to appear). Undo the candidate anyway?"
+    fi
   fi
 
   if ! GIT_TERMINAL_PROMPT=0 git -C "${clone}" push --dry-run --quiet origin "HEAD:refs/heads/${BRANCH}" >/dev/null 2>&1; then
@@ -1191,19 +1317,21 @@ rollback() {
     out ""
     confirm "Undo what is listed above on Nexus, dist.apache.org and gitbox?"
   fi
+  local heading="Rolling back"
+  if [ "${COMMAND}" = cancel ]; then heading="Cancelling"; fi
   if [ "${DRY_RUN}" = true ]; then
-    section "Rolling back" "dry run, nothing is changed"
+    section "${heading}" "dry run, nothing is changed"
   else
-    section "Rolling back"
+    section "${heading}"
   fi
 
   for repo in ${candidates}; do
     act "drop staging repository ${repo}" captured \
-      nexus rc-drop -DstagingRepositoryId="${repo}" -DstagingDescription="Cancelled Apache Unomi ${RELEASE_VERSION} release candidate"
+      nexus rc-drop -DstagingRepositoryId="${repo}" -DstagingDescription="Apache Unomi ${RELEASE_VERSION} release candidate ${done_text}"
   done
   if [ "${dist_exists}" = true ]; then
     act "remove ${RELEASE_VERSION} from dist/dev" "${svn_mode}" \
-      svn_write rm "${DIST_DEV_URL}/${RELEASE_VERSION}" -m "Remove the cancelled Apache Unomi ${RELEASE_VERSION} release candidate"
+      svn_write rm "${DIST_DEV_URL}/${RELEASE_VERSION}" -m "Remove the ${done_text} Apache Unomi ${RELEASE_VERSION} release candidate"
   fi
   if [ "${tag_exists}" = true ]; then
     git -C "${clone}" fetch --quiet origin "refs/tags/${TAG}:refs/tags/${TAG}"
@@ -1223,7 +1351,7 @@ rollback() {
         || die "After the revert, the version is not ${RELEASE_VERSION}-SNAPSHOT. Nothing was pushed to ${BRANCH}; fix it by hand."
     fi
     act "commit the restored ${RELEASE_VERSION}-SNAPSHOT" captured \
-      git -C "${clone}" commit --quiet -m "Restore ${RELEASE_VERSION}-SNAPSHOT after the cancelled ${RELEASE_VERSION} release candidate"
+      git -C "${clone}" commit --quiet -m "Restore ${RELEASE_VERSION}-SNAPSHOT after the ${done_text} ${RELEASE_VERSION} release candidate"
     act "push ${BRANCH}" "${git_mode}" git -C "${clone}" push origin "HEAD:refs/heads/${BRANCH}"
   fi
 
@@ -1234,10 +1362,10 @@ rollback() {
   fi
   local archived=""
   if [ -d "${WORK_DIR}" ]; then
-    archived="${WORK_DIR}.rolled-back-$(date +%Y%m%d-%H%M%S)"
+    archived="${WORK_DIR}.${verb}-$(date +%Y%m%d-%H%M%S)"
     mv "${WORK_DIR}" "${archived}"
   fi
-  out "${C_GREEN}${S_OK}${C_RESET} ${C_BOLD}Release candidate ${RELEASE_VERSION} rolled back${C_RESET}"
+  out "${C_GREEN}${S_OK}${C_RESET} ${C_BOLD}Release candidate ${RELEASE_VERSION} ${done_text}${C_RESET}"
   if [ -n "${archived}" ]; then
     out "  ${C_DIM}work directory${C_RESET}  moved to $(pretty_path "${archived}")"
   fi
@@ -1324,10 +1452,10 @@ case "${COMMAND}" in
       print_summary
     fi
     ;;
-  rollback)
+  rollback|cancel)
     mkdir -p "${WORK_DIR}/logs"
     start_run_log
     banner
-    rollback
+    undo_candidate
     ;;
 esac
