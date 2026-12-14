@@ -150,6 +150,28 @@ public class RestServiceUtilsImplProfileBindingTest {
         // Foreign session must be detached (not rebound to the cookie profile)
         assertEquals(null, ctx.getSession());
         assertEquals("session-owner", session.getProfileId());
+        assertTrue(ctx.isSessionRefused(), "the endpoint must not answer with the session id it refused");
+        verify(profileService, never()).load("session-owner");
+    }
+
+    @Test
+    public void initEventsRequest_refusesForeignSessionWithoutCookieForPublicCaller() {
+        Profile sessionOwner = new Profile("session-owner");
+        Session session = new Session("sess-1", sessionOwner, new Date(), "systemscope");
+
+        when(request.getCookies()).thenReturn(null);
+        when(profileService.loadSession("sess-1")).thenReturn(session);
+
+        EventsRequestContext ctx = restServiceUtils.initEventsRequest(
+                "systemscope", "sess-1", null, null,
+                false, false, request, response, new Date());
+
+        // No cookie names a profile, so the request gets a new one and never the owner of the session
+        assertNotNull(ctx.getProfile());
+        assertFalse("session-owner".equals(ctx.getProfile().getItemId()));
+        assertNull(ctx.getSession());
+        assertTrue(ctx.isSessionRefused(), "the endpoint must not answer with the session id it refused");
+        assertEquals("session-owner", session.getProfileId());
         verify(profileService, never()).load("session-owner");
     }
 
