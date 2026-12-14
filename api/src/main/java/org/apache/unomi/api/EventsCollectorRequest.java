@@ -64,8 +64,9 @@ public class EventsCollectorRequest {
     }
 
     /**
-     * Retrieve the profileId passed along with the request. All events will be processed with this profileId as a
-     * default
+     * Retrieve the profileId passed along with the request. A trusted third-party server selects the profile of the
+     * request with this profileId. For any other caller, the profile cookie selects the profile, and this value is
+     * not used.
      *
      * @return the identifier for the profile
      */
