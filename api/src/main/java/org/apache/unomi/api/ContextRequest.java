@@ -249,8 +249,10 @@ public class ContextRequest {
     }
 
     /**
-     * Retrieve the sessionId passed along with the request. All events will be processed with this sessionId as a
-     * default
+     * Retrieve the sessionId passed along with the request. A trusted third-party server processes the events of the
+     * request with this session. For any other caller, the request uses this session only when the session is new or
+     * when the profile of the cookie owns it. Otherwise the server refuses the session, and the events of the request
+     * have no session.
      *
      * @return the identifier for the session
      */

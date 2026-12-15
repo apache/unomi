@@ -28,6 +28,8 @@ import org.apache.unomi.api.EventsCollectorRequest;
 import org.apache.unomi.api.CustomItem;
 import org.apache.unomi.api.Profile;
 import org.apache.unomi.itests.tools.httpclient.HttpClientThatWaitsForUnomi;
+import org.junit.After;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.ops4j.pax.exam.junit.PaxExam;
@@ -71,6 +73,20 @@ public class ContextEndpointBaselineIT extends BaseIT {
     private static final String CONTEXT_JS_URL = "/cxs/context.js";
     private static final String EVENT_COLLECTOR_URL = "/cxs/eventcollector";
     private static final String TEST_SCOPE = "baseline-scope";
+
+    // The event schema validates the scope of each event, and the collector drops an event whose
+    // scope does not exist without an error. Without this scope, no event of this class would run.
+    @Before
+    public void setUp() throws InterruptedException {
+        TestUtils.createScope(TEST_SCOPE, "Baseline scope", scopeService);
+        keepTrying("Scope " + TEST_SCOPE + " not found in the required time", () -> scopeService.getScope(TEST_SCOPE),
+                Objects::nonNull, DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
+    }
+
+    @After
+    public void tearDown() {
+        scopeService.delete(TEST_SCOPE);
+    }
 
     // ------------------------------------------------------------------ compatibility group
 
@@ -148,6 +164,7 @@ public class ContextEndpointBaselineIT extends BaseIT {
             assertEquals("the eventcollector must keep accepting events from a cookie-bearing client",
                     200, response.getStatusLine().getStatusCode());
         }
+        assertViewEventStored(sessionId);
     }
 
     /** The eventcollector GET form with ?payload= — another entry point that had no coverage. */
@@ -162,6 +179,7 @@ public class ContextEndpointBaselineIT extends BaseIT {
         try (CloseableHttpResponse response = HttpClientThatWaitsForUnomi.doRequest(get)) {
             assertEquals(200, response.getStatusLine().getStatusCode());
         }
+        assertViewEventStored(sessionId);
     }
 
     /** A client may continue its own session across requests without re-establishing it. */
@@ -216,6 +234,9 @@ public class ContextEndpointBaselineIT extends BaseIT {
             // non-2xx and then throws, which would mask the very behaviour under test.
             try (CloseableHttpResponse response = httpClient.execute(post)) {
                 String body = response.getEntity() == null ? "" : EntityUtils.toString(response.getEntity());
+                assertEquals("a body profileId with no cookie and no session leaves nothing to bind, got: "
+                                + body.substring(0, Math.min(300, body.length())),
+                        400, response.getStatusLine().getStatusCode());
                 assertFalse("a public caller must not receive the other's profile properties, got: "
                                 + body.substring(0, Math.min(300, body.length())),
                         body.contains(otherSecret));
@@ -346,6 +367,8 @@ public class ContextEndpointBaselineIT extends BaseIT {
             post.setEntity(new StringEntity(objectMapper.writeValueAsString(claim), ContentType.APPLICATION_JSON));
 
             try (CloseableHttpResponse response = httpClient.execute(post)) {
+                // An error answer carries no Set-Cookie, so the cookie check below needs a 200 first.
+                assertEquals(200, response.getStatusLine().getStatusCode());
                 String setCookie = response.getFirstHeader("Set-Cookie") == null
                         ? "" : response.getFirstHeader("Set-Cookie").getValue();
                 assertFalse("the eventcollector must not bind a public caller to a body profileId, got: " + setCookie,
@@ -372,6 +395,8 @@ public class ContextEndpointBaselineIT extends BaseIT {
                 ContentType.APPLICATION_JSON));
 
         try (CloseableHttpResponse response = httpClient.execute(post)) {
+            // An error answer carries no Set-Cookie, so the cookie check below needs a 200 first.
+            assertEquals(200, response.getStatusLine().getStatusCode());
             String setCookie = response.getFirstHeader("Set-Cookie") == null
                     ? "" : response.getFirstHeader("Set-Cookie").getValue();
             assertFalse("presenting a foreign session id must not move the caller onto its owner's profile, got: "
@@ -405,6 +430,18 @@ public class ContextEndpointBaselineIT extends BaseIT {
         eventsRequest.setSessionId(sessionId);
         eventsRequest.setEvents(Collections.singletonList(event));
         return eventsRequest;
+    }
+
+    private void assertViewEventStored(String sessionId) throws InterruptedException {
+        // A term query on the sessionId of an event finds no event in this suite, so the check reads the
+        // latest events and filters them. Each test uses its own session id.
+        keepTrying("The view event of session " + sessionId + " was not stored in the required time",
+                () -> {
+                    persistenceService.refreshIndex(Event.class);
+                    return persistenceService.getAllItems(Event.class, 0, 50, "timeStamp:desc").getList();
+                },
+                events -> events.stream().anyMatch(e -> "view".equals(e.getEventType()) && sessionId.equals(e.getSessionId())),
+                DEFAULT_TRYING_TIMEOUT, DEFAULT_TRYING_TRIES);
     }
 
     private TestUtils.RequestResponse postContextJson(ContextRequest contextRequest, String cookie, String sessionId)
