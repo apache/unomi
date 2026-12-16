@@ -27,6 +27,7 @@ import org.apache.unomi.api.services.PrivacyService;
 import org.apache.unomi.api.services.ProfileService;
 import org.apache.unomi.schema.api.SchemaService;
 import org.apache.unomi.utils.EventsRequestContext;
+import org.apache.unomi.rest.exception.InvalidRequestException;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -111,8 +112,8 @@ public class RestServiceUtilsImplProfileBindingTest {
             restServiceUtils.initEventsRequest(
                     "systemscope", null, "other-profile-id", null,
                     false, false, request, response, new Date());
-            throw new AssertionError("Expected BadRequestException when public caller has only a body profileId");
-        } catch (javax.ws.rs.BadRequestException expected) {
+            throw new AssertionError("Expected InvalidRequestException when public caller has only a body profileId");
+        } catch (InvalidRequestException expected) {
             // Body profileId is ignored; with no cookie/session the request cannot bind a profile
         }
 
@@ -173,6 +174,65 @@ public class RestServiceUtilsImplProfileBindingTest {
         assertTrue(ctx.isSessionRefused(), "the endpoint must not answer with the session id it refused");
         assertEquals("session-owner", session.getProfileId());
         verify(profileService, never()).load("session-owner");
+    }
+
+    /** A malformed cookie is refused before the body profileId is read, for a public caller. */
+    @Test
+    public void initEventsRequest_refusesMalformedCookieWithBodyProfileIdForPublicCaller() {
+        when(request.getCookies()).thenReturn(new Cookie[]{new Cookie(COOKIE_NAME, "not a profile id")});
+        when(schemaService.isValid(anyString(), anyString())).thenReturn(false);
+
+        try {
+            restServiceUtils.initEventsRequest(
+                    "systemscope", null, "other-profile-id", null,
+                    false, false, request, response, new Date());
+            throw new AssertionError("Expected InvalidRequestException for a malformed cookie");
+        } catch (InvalidRequestException expected) {
+            // The cookie is read for every request, also when the body carries a profileId
+        }
+
+        verify(profileService, never()).load("other-profile-id");
+    }
+
+    /** The same refusal reaches a trusted caller, which used to skip the cookie when it sent a body profileId. */
+    @Test
+    public void initEventsRequest_refusesMalformedCookieWithBodyProfileIdForTrustedCaller() {
+        trustCallerAsThirdPartyServer();
+        when(request.getCookies()).thenReturn(new Cookie[]{new Cookie(COOKIE_NAME, "not a profile id")});
+        when(schemaService.isValid(anyString(), anyString())).thenReturn(false);
+
+        try {
+            restServiceUtils.initEventsRequest(
+                    "systemscope", null, "admin-chosen", null,
+                    false, false, request, response, new Date());
+            throw new AssertionError("Expected InvalidRequestException for a malformed cookie from a trusted caller");
+        } catch (InvalidRequestException expected) {
+            // The cookie check runs before the trust check
+        }
+
+        verify(profileService, never()).load("admin-chosen");
+    }
+
+    /**
+     * A public caller with no cookie that invalidates a session it does not own has nothing left to bind once
+     * the session is refused, and is answered like any request with no profile, session or persona.
+     */
+    @Test
+    public void initEventsRequest_refusesForeignSessionInvalidationWithoutCookieForPublicCaller() {
+        when(request.getCookies()).thenReturn(null);
+        Session foreign = new Session("foreign-session", new Profile("session-owner"), new Date(), "systemscope");
+        when(profileService.loadSession("foreign-session")).thenReturn(foreign);
+
+        try {
+            restServiceUtils.initEventsRequest(
+                    "systemscope", "foreign-session", null, null,
+                    false, true, request, response, new Date());
+            throw new AssertionError("Expected InvalidRequestException once the foreign session is refused");
+        } catch (InvalidRequestException expected) {
+            // effectiveSessionId is cleared, and no cookie or persona is left to bind
+        }
+
+        verify(profileService, never()).saveSession(org.mockito.ArgumentMatchers.any(Session.class));
     }
 
     @Test

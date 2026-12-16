@@ -15,6 +15,7 @@
 
 Apache Unomi 3.1 changes the profile of a public context request, and the configuration of GraphQL subscriptions, of the scripting allow list and of the `matchesRegex` operator.
 Read this section before you upgrade from Apache Unomi 3.0.
+If you upgrade from Apache Unomi 3.1.0 or 3.1.1, read the section "Profile of a public context request" before you upgrade to 3.1.2.
 
 ==== Profile of a public context request
 
@@ -24,11 +25,14 @@ A request is public unless it carries the key of a third-party server in the `X-
 These behaviours changed for a public request:
 
 * Unomi does not use a `profileId` of the request body. A request with no cookie gets a new profile.
-* A request with a body `profileId`, no cookie and no session ID receives a 400 response.
+* A request receives a 400 response when it has no cookie, no persona ID and no session ID that it may use. A request with only a body `profileId` is such a request. A request with no cookie that sets `invalidateSession` on a session that it does not own is such a request too.
 * A request with a malformed cookie receives a 400 response, also when the body contains a `profileId`.
 * A request uses an existing session only when the profile of the cookie owns that session. In the other cases, the request runs without that session, and the response contains no `sessionId`.
 * The `invalidateSession` parameter has no effect on a session that the profile of the cookie does not own.
 * A rule with `raiseEventOnlyOnceForSession` runs for an event of a request that has no session.
+
+A malformed cookie also gives a 400 response to a trusted third-party server.
+Before 3.1.2, a trusted request with a body `profileId` did not read the cookie, so Unomi served it.
 
 Check each integration before you upgrade:
 

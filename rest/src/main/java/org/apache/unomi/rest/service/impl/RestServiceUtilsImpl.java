@@ -165,7 +165,10 @@ public class RestServiceUtilsImpl implements RestServiceUtils {
         if (profileId == null && effectiveSessionId == null && personaId == null) {
             LOGGER.warn("Couldn't find profileId, sessionId or personaId in incoming request! Stopped processing request. See debug level for more information");
             if (LOGGER.isDebugEnabled()) LOGGER.debug("Request dump: {}", HttpUtils.dumpRequestInfo(request));
-            throw new BadRequestException("Couldn't find profileId, sessionId or personaId in incoming request!");
+            // InvalidRequestException, not BadRequestException: on this line the RuntimeExceptionMapper answers 500 to
+            // a BadRequestException, and InvalidRequestExceptionMapper answers 400.
+            throw new InvalidRequestException("Couldn't find profileId, sessionId or personaId in incoming request!",
+                    "Couldn't find profileId, sessionId or personaId in incoming request!");
         }
 
         boolean profileCreated = false;

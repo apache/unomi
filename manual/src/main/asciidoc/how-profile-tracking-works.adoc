@@ -36,13 +36,16 @@ A trusted third-party server sends its key in the `X-Unomi-Peer` header, from an
 These rules apply to a public request:
 
 * The profile cookie selects the profile. Unomi does not use a `profileId` of the request body.
-* A request with no cookie gets a new profile. A request with no cookie, no session ID and no persona ID receives a 400 response.
+* A `personaId` query parameter of `/cxs/context.json` selects that persona as the profile, before the cookie is read.
+* A request with no cookie gets a new profile.
+* A request receives a 400 response when it has no cookie, no persona ID and no session ID that it may use. A request with only a body `profileId` is such a request. A request with no cookie that sets `invalidateSession` on a session that it does not own is such a request too.
 * A request with a malformed cookie receives a 400 response, also when the body contains a `profileId`.
 * The request uses an existing session only when the profile of the cookie owns that session.
 * In the other cases, the request runs without that session, and the session does not change. The response then contains no `sessionId`.
 * The `invalidateSession` parameter has an effect only on a session that the profile of the cookie owns.
 
 A trusted third-party server can select a profile with the `profileId` of the request body, and can use the session of any profile.
+A malformed cookie also gives a 400 response to a trusted third-party server, also when the body contains a `profileId`.
 
 It is important to note that the profileID is always server-generated. Injecting a custom cookie with a non-valid
 profile ID will result in failure to load the profile. Profile ID are UUIDs, which make them (pretty) safe from brute-
