@@ -188,7 +188,9 @@ public class RestServiceUtilsImplProfileBindingTest {
                     false, false, request, response, new Date());
             throw new AssertionError("Expected InvalidRequestException for a malformed cookie");
         } catch (InvalidRequestException expected) {
-            // The cookie is read for every request, also when the body carries a profileId
+            // The cookie is read for every request, also when the body carries a profileId. The message tells the
+            // cookie refusal from the refusal of a request with no profile, session or persona.
+            assertEquals("Invalid profile ID format in cookie", expected.getMessage());
         }
 
         verify(profileService, never()).load("other-profile-id");
@@ -208,6 +210,7 @@ public class RestServiceUtilsImplProfileBindingTest {
             throw new AssertionError("Expected InvalidRequestException for a malformed cookie from a trusted caller");
         } catch (InvalidRequestException expected) {
             // The cookie check runs before the trust check
+            assertEquals("Invalid profile ID format in cookie", expected.getMessage());
         }
 
         verify(profileService, never()).load("admin-chosen");

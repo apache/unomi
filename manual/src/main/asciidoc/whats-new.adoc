@@ -25,9 +25,12 @@ A request is public unless it carries the key of a third-party server in the `X-
 These behaviours changed for a public request:
 
 * Unomi does not use a `profileId` of the request body. A request with no cookie gets a new profile.
-* A request receives a 400 response when it has no cookie, no persona ID and no session ID that it may use. A request with only a body `profileId` is such a request. A request with no cookie that sets `invalidateSession` on a session that it does not own is such a request too.
+* A request receives a 400 response when it has no cookie, no persona ID and no session ID. A request with only a body `profileId` is such a request.
+* A request with no cookie that sets `invalidateSession` on a session that it does not own also receives a 400 response.
+* A request with no cookie that sends the ID of a session that it does not own gets a new profile, and runs without that session.
 * A request with a malformed cookie receives a 400 response, also when the body contains a `profileId`.
 * A request uses an existing session only when the profile of the cookie owns that session. In the other cases, the request runs without that session, and the response contains no `sessionId`.
+* A session of a visitor who browses anonymously records no owner, so the ownership rule does not apply to it. A request that sends the ID of such a session uses the session with the profile of its own cookie. The request can read the properties of the session and add events to it, but it cannot bind the session to its profile.
 * The `invalidateSession` parameter has no effect on a session that the profile of the cookie does not own.
 * A rule with `raiseEventOnlyOnceForSession` runs for an event of a request that has no session.
 

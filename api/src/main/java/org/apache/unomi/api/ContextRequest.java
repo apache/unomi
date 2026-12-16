@@ -252,7 +252,8 @@ public class ContextRequest {
      * Retrieve the sessionId passed along with the request. A trusted third-party server processes the events of the
      * request with this session. For any other caller, the request uses this session only when the session is new or
      * when the profile of the cookie owns it. Otherwise the server refuses the session, and the events of the request
-     * have no session.
+     * have no session. A session of a visitor who browses anonymously records no owner, so the request uses that
+     * session with the profile of its own cookie, and does not bind the session to that profile.
      *
      * @return the identifier for the session
      */
