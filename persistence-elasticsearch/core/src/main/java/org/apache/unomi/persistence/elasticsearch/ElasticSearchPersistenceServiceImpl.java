@@ -40,6 +40,7 @@ import co.elastic.clients.elasticsearch.indices.*;
 import co.elastic.clients.elasticsearch.indices.Alias;
 import co.elastic.clients.elasticsearch.indices.DeleteIndexRequest;
 import co.elastic.clients.elasticsearch.indices.DeleteIndexTemplateRequest;
+import co.elastic.clients.elasticsearch.indices.ExistsIndexTemplateRequest;
 import co.elastic.clients.elasticsearch.indices.ExistsRequest;
 import co.elastic.clients.elasticsearch.indices.RefreshRequest;
 import co.elastic.clients.elasticsearch.indices.get_alias.IndexAliases;
@@ -1386,6 +1387,10 @@ public class ElasticSearchPersistenceServiceImpl implements PersistenceService, 
                     } else {
                         internalCreateIndex(index, mappings.get(itemType));
                     }
+                } else if (isItemTypeRollingOver(itemType) && !rolloverTemplateExists(itemType)) {
+                    // The migration creates the first rollover index without this template, and the indices
+                    // that a rollover creates later take their mappings and their settings from it.
+                    internalCreateRolloverTemplate(itemType);
                 }
                 return !indexExists.value();
             }
@@ -1421,10 +1426,19 @@ public class ElasticSearchPersistenceServiceImpl implements PersistenceService, 
         IndexSettings indexSettings = buildIndexSettings(rolloverAlias, analysis);
         IndexTemplateMapping templateMapping = buildTemplateMapping(itemName, indexSettings);
 
-        PutIndexTemplateRequest request = PutIndexTemplateRequest.of(builder -> builder.name(rolloverAlias + "-rollover-template")
+        PutIndexTemplateRequest request = PutIndexTemplateRequest.of(builder -> builder.name(buildRolloverTemplateName(itemName))
                 .indexPatterns(Collections.singletonList(getRolloverIndexForQuery(itemName))).template(templateMapping).priority(1L));
 
         esClient.indices().putIndexTemplate(request);
+    }
+
+    private boolean rolloverTemplateExists(String itemName) throws IOException {
+        return esClient.indices().existsIndexTemplate(
+                ExistsIndexTemplateRequest.of(builder -> builder.name(buildRolloverTemplateName(itemName)))).value();
+    }
+
+    private String buildRolloverTemplateName(String itemName) {
+        return buildRolloverAlias(itemName) + "-rollover-template";
     }
 
     private String buildRolloverAlias(String itemName) {
