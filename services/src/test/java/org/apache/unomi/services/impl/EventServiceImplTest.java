@@ -27,6 +27,16 @@ import static org.junit.Assert.*;
 
 public class EventServiceImplTest {
     @Test
+    public void testEventWithoutSessionWasNotRaisedInASession() {
+        // No service is set: the answer must come before any query is built
+        EventServiceImpl eventService = new EventServiceImpl();
+        Event event = new Event("view", null, new Profile("profile1"), null, null, null, new Date());
+
+        assertNull(event.getSessionId());
+        assertFalse(eventService.hasEventAlreadyBeenRaised(event, true));
+    }
+
+    @Test
     public void testThirdPartyAuthenticationAndRestrictedEvents() {
         EventServiceImpl eventService = mockEventServiceForThirdPartyTests(
                 "670c26d1cc413346c3b2fd9ce65dab41",

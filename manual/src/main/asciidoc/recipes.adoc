@@ -532,7 +532,8 @@ Upon merge:
 
 ===== API
 
-/context.json and /eventcollector will now look up profiles by profile ID or aliases from the same cookie (`context-profile-id`) or body parameters (`profileId`)
+/context.json and /eventcollector look up a profile by profile ID or by alias. The value comes from the profile cookie (`context-profile-id`).
+A trusted third-party server can also send the value in the body parameter `profileId`, as <<_how_profile_tracking_works,How profile tracking works>> describes.
 
 |===
 | *Verb* | *Path* | *Description*

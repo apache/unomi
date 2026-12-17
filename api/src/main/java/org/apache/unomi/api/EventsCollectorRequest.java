@@ -44,8 +44,11 @@ public class EventsCollectorRequest {
     }
 
     /**
-     * Retrieve the sessionId passed along with the request. All events will be processed with this sessionId as a
-     * default
+     * Retrieve the sessionId passed along with the request. A trusted third-party server processes the events of the
+     * request with this session. For any other caller, the request uses this session only when the session is new or
+     * when the profile of the cookie owns it. Otherwise the server refuses the session, and the events of the request
+     * have no session. A session of a visitor who browses anonymously records no owner, so the request uses that
+     * session with the profile of its own cookie, and does not bind the session to that profile.
      *
      * @return the identifier for the session
      */
@@ -64,8 +67,9 @@ public class EventsCollectorRequest {
     }
 
     /**
-     * Retrieve the profileId passed along with the request. All events will be processed with this profileId as a
-     * default
+     * Retrieve the profileId passed along with the request. A trusted third-party server selects the profile of the
+     * request with this profileId. For any other caller, the profile cookie selects the profile, and this value is
+     * not used.
      *
      * @return the identifier for the profile
      */

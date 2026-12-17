@@ -103,6 +103,9 @@ address, and if the secret-key is passed in the X-Unomi-Peer HTTP request header
 attempt to read an environment variable by that name, and if it's not found it will default to the value after the ":-"
 marker.
 
+The same key and IP addresses also let a server choose the profile and the session of a request to `/cxs/context.json` or to `/cxs/eventcollector`, as <<_how_profile_tracking_works,How profile tracking works>> describes.
+Give a key only to a server that may act for any profile.
+
 It is now also possible to use IP address ranges instead of having to list all valid IP addresses for event sources. This
 is very useful when working in cluster deployments where servers may be added or removed dynamically. In order to support
 this Apache Unomi uses a library called https://seancfoley.github.io/IPAddress/#_Toc525135541[IPAddress] that supports

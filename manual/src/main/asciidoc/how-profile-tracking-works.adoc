@@ -20,14 +20,35 @@ In this section you will learn how Apache Unomi keeps track of visitors.
 1. A visitor comes to a website
 2. The web server resolves a previous request session ID if it exists, or if it doesn't it create a new sessionID
 3. A request to Apache Unomi's /cxs/context.json servlet is made passing the web server session ID as a query parameter
-4. Unomi uses the sessionID and tries to load an existing session, if none is found a new session is created with the
-ID passed by the web server
-5. If a session was found, the profile ID is extracted from the session and if it not found, Unomi looks for a cookie
-called `context-profile-id` to read the profileID. If no profileID is found or if the session didn't exist, a new
+4. Unomi looks for a cookie called `context-profile-id` to read the profileID. If the request has no cookie, a new
 profile ID is created by Apache Unomi
-6. If the profile ID existed, the corresponding profile is loaded by Apache Unomi, otherwise a new profile is created
+5. If the profile ID existed, the corresponding profile is loaded by Apache Unomi, otherwise a new profile is created
+6. Unomi uses the sessionID and tries to load an existing session, if none is found a new session is created with the
+ID passed by the web server. Unomi uses an existing session only when the profile of the cookie owns that session
 7. If events were passed along with the request to the context.json endpoint, they are processed against the profile
 8. The updated profile is sent back as a response to the context.json request. Along with the response
+
+==== Profile and session of a public request
+
+A request to `/cxs/context.json` or to `/cxs/eventcollector` is public, unless a trusted third-party server sends it.
+A trusted third-party server sends its key in the `X-Unomi-Peer` header, from an IP address that the configuration lists for that key.
+
+These rules apply to a public request:
+
+* The profile cookie selects the profile. Unomi does not use a `profileId` of the request body.
+* A `personaId` query parameter of `/cxs/context.json` selects that persona as the profile, before the cookie is read.
+* A request with no cookie gets a new profile.
+* A request receives a 400 response when it has no cookie, no persona ID and no session ID. A request with only a body `profileId` is such a request.
+* A request with no cookie that sets `invalidateSession` on a session that it does not own also receives a 400 response.
+* A request with no cookie that sends the ID of a session that it does not own gets a new profile, and runs without that session.
+* A request with a malformed cookie receives a 400 response, also when the body contains a `profileId`.
+* The request uses an existing session only when the profile of the cookie owns that session.
+* In the other cases, the request runs without that session, and the session does not change. The response then contains no `sessionId`.
+* A session of a visitor who browses anonymously records no owner, so the ownership rule does not apply to it. A request that sends the ID of such a session uses the session with the profile of its own cookie. The request can read the properties of the session and add events to it, but it cannot bind the session to its profile.
+* The `invalidateSession` parameter has an effect only on a session that the profile of the cookie owns.
+
+A trusted third-party server can select a profile with the `profileId` of the request body, and can use the session of any profile.
+A malformed cookie also gives a 400 response to a trusted third-party server, also when the body contains a `profileId`.
 
 It is important to note that the profileID is always server-generated. Injecting a custom cookie with a non-valid
 profile ID will result in failure to load the profile. Profile ID are UUIDs, which make them (pretty) safe from brute-
