@@ -45,6 +45,7 @@ public class Migrate16xToCurrentVersionIT extends BaseIT {
     @Override
     @Before
     public void waitForStartup() throws InterruptedException {
+        removePluginDefaultTemplate();
 
         // Restore snapshot from 1.6.x
         try (CloseableHttpClient httpClient = HttpUtils.initHttpClient(true, null)) {
@@ -100,6 +101,8 @@ public class Migrate16xToCurrentVersionIT extends BaseIT {
         checkPastEvents();
         checkScopeEventHaveBeenUpdated();
         countNumberOfSessionIndices();
+        checkRolloverAfterMigration("event", "\"flattenedProperties\":{\"type\":\"flattened\"}");
+        checkRolloverAfterMigration("session", "\"duration\":{\"type\":\"long\"}");
     }
 
     /**
@@ -336,6 +339,23 @@ public class Migrate16xToCurrentVersionIT extends BaseIT {
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
+    }
+
+    /**
+     * The migration creates the first rollover index of an item type without its index template. Unomi must
+     * create that template when it starts, because the indices that a rollover creates take their mappings
+     * and their settings from it.
+     */
+    private void checkRolloverAfterMigration(String itemType, String expectedMapping) throws IOException {
+        String alias = "context-" + itemType;
+        JsonNode rollover = objectMapper.readTree(HttpUtils.executePostRequest(httpClient, "http://localhost:9400/" + alias + "/_rollover", "{}", null));
+        String newIndex = rollover.path("new_index").asText();
+        Assert.assertTrue("The rollover of " + alias + " must create a new index", rollover.path("rolled_over").asBoolean());
+
+        String mapping = HttpUtils.executeGetRequest(httpClient, "http://localhost:9400/" + newIndex + "/_mapping", null);
+        Assert.assertTrue("The index " + newIndex + " must have the Unomi mapping of " + itemType, mapping.contains(expectedMapping));
+        String settings = HttpUtils.executeGetRequest(httpClient, "http://localhost:9400/" + newIndex + "/_settings", null);
+        Assert.assertTrue("The index " + newIndex + " must have the rollover alias " + alias, settings.contains("\"rollover_alias\":\"" + alias + "\""));
     }
 
     private void countNumberOfSessionIndices() {

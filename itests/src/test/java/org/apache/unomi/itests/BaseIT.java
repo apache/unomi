@@ -54,6 +54,7 @@ import org.apache.unomi.router.api.ImportConfiguration;
 import org.apache.unomi.router.api.services.ImportExportConfigurationService;
 import org.apache.unomi.schema.api.SchemaService;
 import org.apache.unomi.services.UserListService;
+import org.apache.unomi.shell.migration.utils.HttpUtils;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -122,6 +123,8 @@ public abstract class BaseIT extends KarafTestSupport {
 
     protected final static ObjectMapper objectMapper;
     protected static boolean unomiStarted = false;
+    private static boolean pluginDefaultTemplateRemoved = false;
+    private static final String PLUGIN_DEFAULT_TEMPLATE = "default_template";
 
     static {
         objectMapper = new ObjectMapper();
@@ -157,10 +160,35 @@ public abstract class BaseIT extends KarafTestSupport {
 
     protected CloseableHttpClient httpClient;
 
+    /**
+     * Removes the index template that elasticsearch-maven-plugin creates when Elasticsearch starts.
+     * That template matches every index with the highest priority, and Elasticsearch applies only one
+     * composable template to an index. So an event index that a rollover creates gets no Unomi mapping.
+     */
+    protected void removePluginDefaultTemplate() {
+        if (pluginDefaultTemplateRemoved) {
+            return;
+        }
+        try (CloseableHttpClient client = HttpUtils.initHttpClient(true, null)) {
+            String templates = HttpUtils.executeGetRequest(client, "http://localhost:9400/_index_template", null);
+            for (JsonNode template : objectMapper.readTree(templates).path("index_templates")) {
+                if (PLUGIN_DEFAULT_TEMPLATE.equals(template.path("name").asText())) {
+                    HttpUtils.executeDeleteRequest(client, "http://localhost:9400/_index_template/" + PLUGIN_DEFAULT_TEMPLATE, null);
+                    LOGGER.info("Removed the index template {} of elasticsearch-maven-plugin", PLUGIN_DEFAULT_TEMPLATE);
+                }
+            }
+            pluginDefaultTemplateRemoved = true;
+        } catch (IOException e) {
+            throw new IllegalStateException("Could not remove the index template " + PLUGIN_DEFAULT_TEMPLATE, e);
+        }
+    }
+
     @Before
     public void waitForStartup() throws InterruptedException {
         // disable retry
         retry = new KarafTestSupport.Retry(false);
+
+        removePluginDefaultTemplate();
 
         // Start Unomi if not already done
         if (!unomiStarted) {
