@@ -47,203 +47,53 @@ EOF
     exit $exit_code
 }
 
-# Function to detect color support
+# Terminal output comes from the library shared with release.sh. The variables
+# below keep the names the rest of this script uses.
+UNOMI_ROOT="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=scripts/lib/ui.sh
+source "$UNOMI_ROOT/scripts/lib/ui.sh"
+# shellcheck source=scripts/lib/steps.sh
+source "$UNOMI_ROOT/scripts/lib/steps.sh"
+# shellcheck source=scripts/lib/sys.sh
+source "$UNOMI_ROOT/scripts/lib/sys.sh"
+use_byte_safe_text_tools
+
 setup_colors() {
-    # Only use colors if connected to a terminal
-    if [ -t 1 ]; then
-        # Check if NO_COLOR is set (https://no-color.org/)
-        if [ -z "${NO_COLOR+x}" ]; then
-            # Check if terminal supports colors
-            if [ -n "$TERM" ] && [ "$TERM" != "dumb" ]; then
-                # Check if tput is available
-                if command -v tput > /dev/null && tput setaf 1 >&/dev/null; then
-                    RED='\033[0;31m'
-                    GREEN='\033[0;32m'
-                    YELLOW='\033[1;33m'
-                    BLUE='\033[0;34m'
-                    MAGENTA='\033[0;35m'
-                    CYAN='\033[0;36m'
-                    GRAY='\033[0;90m'
-                    BOLD='\033[1m'
-                    NC='\033[0m' # No Color
-
-                    # Unicode symbols (only if terminal likely supports UTF-8)
-                    if [ "$TERM" != "linux" ] && [ -n "$LANG" ] && [ "$LANG" != "C" ]; then
-                        CHECK_MARK="✔"
-                        CROSS_MARK="✘"
-                        ARROW="➜"
-                        WARNING="⚠"
-                        INFO="ℹ"
-                    else
-                        CHECK_MARK="(+)"
-                        CROSS_MARK="(x)"
-                        ARROW="(>)"
-                        WARNING="(!)"
-                        INFO="(i)"
-                    fi
-
-                    HAS_COLORS=1
-                fi
-            fi
-        fi
-    fi
-
-    # If colors are not supported or disabled, use plain text without escape sequences
-    if [ -z "${HAS_COLORS+x}" ]; then
-        RED=''
-        GREEN=''
-        YELLOW=''
-        BLUE=''
-        MAGENTA=''
-        CYAN=''
-        GRAY=''
-        BOLD=''
-        NC=''
-
-        # Use ASCII alternatives without escape sequences
-        CHECK_MARK="(+)"
-        CROSS_MARK="(x)"
-        ARROW="(>)"
-        WARNING="(!)"
-        INFO="(i)"
-
-        HAS_COLORS=0
+    GREEN="$C_GREEN" CYAN="$C_CYAN" BOLD="$C_BOLD" GRAY="$C_DIM" NC="$C_RESET" MAGENTA=""
+    HAS_COLORS=0
+    if [ -n "$C_RESET" ]; then
+        HAS_COLORS=1
+        MAGENTA=$'\033[35m'
     fi
 }
 
 # Initialize colors early
 setup_colors
 
-# Function to print section headers
 print_section() {
-    local text="$1"
-    local text_length=${#text}
-    local total_width=80  # Standard terminal width
-    local padding_length=$(( (total_width - text_length - 4) / 2 ))  # -4 for the borders and spaces
-    local left_padding=""
-    local right_padding=""
-
-    # Create padding strings of spaces for the text line
-    for ((i=0; i<padding_length; i++)); do
-        left_padding+=" "
-        right_padding+=" "
-    done
-
-    # Adjust right padding for odd lengths
-    if [ $(( (total_width - text_length) % 2 )) -eq 1 ]; then
-        right_padding+=" "
-    fi
-
-    if [ "$HAS_COLORS" -eq 1 ]; then
-        echo -e "\n${BLUE}╔════════════════════════════════════════════════════════════════════════════╗${NC}"
-        echo -e "${BLUE}║${NC}${left_padding}${BOLD}${text}${NC}${right_padding}${BLUE}║${NC}"
-        echo -e "${BLUE}╚════════════════════════════════════════════════════════════════════════════╝${NC}"
-    else
-        echo -e "\n+------------------------------------------------------------------------------+"
-        echo -e "| ${left_padding}${text}${right_padding} |"
-        echo "+------------------------------------------------------------------------------+"
-    fi
+    section "$1"
 }
 
-# Function to print status messages
+# print_status success|error|warning|info|other MESSAGE
 print_status() {
-    local status=$1
-    local message=$2
-
-    if [ "$HAS_COLORS" -eq 1 ]; then
-        case $status in
-            "success")
-                echo -e " ${GREEN}${CHECK_MARK}${NC} ${GREEN}${message}${NC}"
-                ;;
-            "error")
-                echo -e " ${RED}${CROSS_MARK}${NC} ${RED}${message}${NC}"
-                ;;
-            "warning")
-                echo -e " ${YELLOW}${WARNING}${NC} ${YELLOW}${message}${NC}"
-                ;;
-            "info")
-                echo -e " ${CYAN}${INFO}${NC} ${CYAN}${message}${NC}"
-                ;;
-            *)
-                echo -e " ${BLUE}${ARROW}${NC} ${message}"
-                ;;
-        esac
-    else
-        # No colors - use plain text without escape sequences
-        local symbol
-        case $status in
-            "success")
-                symbol="${CHECK_MARK}"
-                ;;
-            "error")
-                symbol="${CROSS_MARK}"
-                ;;
-            "warning")
-                symbol="${WARNING}"
-                ;;
-            "info")
-                symbol="${INFO}"
-                ;;
-            *)
-                symbol="${ARROW}"
-                ;;
-        esac
-        echo " ${symbol} ${message}"
-    fi
+    case $1 in
+        success) out "  ${C_GREEN}${S_OK}${C_RESET} $2" ;;
+        error)   err "  ${C_RED}${S_FAIL} $2${C_RESET}" ;;
+        warning) out "  ${C_YELLOW}${S_WARN} $2${C_RESET}" ;;
+        info)    out "  ${C_CYAN}${S_INFO}${C_RESET} $2" ;;
+        *)       out "  ${C_BLUE}${S_ARROW}${C_RESET} $2" ;;
+    esac
 }
 
-# Enhanced progress tracking
+# print_progress CURRENT TOTAL MESSAGE
 print_progress() {
-    local current=$1
-    local total=$2
-    local message=$3
-    local percentage=$((current * 100 / total))
-
-    if [ "$HAS_COLORS" -eq 1 ]; then
-        local filled=$((percentage / 2))
-        local empty=$((50 - filled))
-
-        local progress="["
-        for ((i=0; i<filled; i++)); do progress+="█"; done
-        for ((i=0; i<empty; i++)); do progress+="░"; done
-        progress+="]"
-
-        echo -e "\r${CYAN}${progress}${NC} ${percentage}% ${GRAY}${message}${NC}"
-    else
-        local filled=$((percentage / 4))
-        local empty=$((25 - filled))
-
-        local progress="["
-        for ((i=0; i<filled; i++)); do progress+="#"; done
-        for ((i=0; i<empty; i++)); do progress+="-"; done
-        progress+="]"
-
-        echo -e "\r${progress} ${percentage}% ${message}"
-    fi
+    out ""
+    out "${C_CYAN}${S_RUN}${C_RESET} ${C_BOLD}[$1/$2] $3${C_RESET}"
 }
 
 # Non-interactive when run from CI or when explicitly requested (e.g. GitHub Actions).
 is_non_interactive() {
     [ -n "${CI:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ] || [ "${BUILD_NON_INTERACTIVE:-}" = "true" ]
-}
-
-# Function to prompt for continuation
-prompt_continue() {
-    local prompt_text="$1"
-    if [ -z "$prompt_text" ]; then
-        prompt_text="Continue?"
-    fi
-
-    if is_non_interactive; then
-        print_status "info" "Non-interactive mode: continuing ($prompt_text)"
-        return 0
-    fi
-
-    read -p "$prompt_text (y/N) " -n 1 -r
-    echo
-    if [[ ! $REPLY =~ ^[Yy]$ ]]; then
-        exit 1
-    fi
 }
 
 # Add the new section header
@@ -624,7 +474,7 @@ check_requirements() {
 
     # 1. Required Tools Check
     print_status "info" "Checking required tools..."
-    local required_tools=("mvn" "java" "tar" "gzip" "dot")
+    local required_tools=("mvn" "java" "tar" "gzip")
     local missing_tools=()
 
     echo "Required tools:"
@@ -632,12 +482,14 @@ check_requirements() {
         if command_exists "$tool"; then
             case "$tool" in
                 java)
-                    java_version=$(java -version 2>&1 | awk -F '"' '/version/ {print $2}')
-                    if [[ "$java_version" =~ ^1[1-9]\. || "$java_version" =~ ^[2-9][0-9]\. ]]; then
-                        print_status "success" "✓ Java ${java_version}"
+                    java_version=$(java_major_version)
+                    java_required=$(pom_java_version "$UNOMI_ROOT/pom.xml")
+                    java_required=${java_required:-17}
+                    if [ -n "$java_version" ] && [ "$java_version" -ge "$java_required" ]; then
+                        print_status "success" "Java ${java_version}"
                     else
-                        print_status "error" "✗ Java ${java_version} (version 11 or higher required)"
-                        echo "Please install Java 11 or higher:"
+                        print_status "error" "Java ${java_version:-of unknown version} (version ${java_required} or higher required)"
+                        echo "Please install Java ${java_required} or higher:"
                         if [[ "$(uname -sm)" == "Darwin arm64" ]]; then
                             echo "Apple Silicon (M1/M2) detected, recommended options:"
                             echo "  - Download native arm64 build from: https://adoptium.net/ (recommended)"
@@ -648,8 +500,8 @@ check_requirements() {
                             echo "  - Download from: https://adoptium.net/ (recommended)"
                             echo "  - Or use your system's package manager:"
                             echo "    - macOS: brew install --cask temurin"
-                            echo "    - Ubuntu/Debian: sudo apt install openjdk-11-jdk"
-                            echo "    - CentOS/RHEL: sudo yum install java-11-openjdk-devel"
+                            echo "    - Ubuntu/Debian: sudo apt install openjdk-17-jdk"
+                            echo "    - CentOS/RHEL: sudo yum install java-17-openjdk-devel"
                         fi
                         echo "  - See BUILDING.md in the project root for more details"
                         has_errors=true
@@ -658,30 +510,21 @@ check_requirements() {
                 mvn)
                     if [ "$MAVEN_OFFLINE" = false ]; then
                         mvn_version=$(mvn --version | head -n 1)
-                        print_status "success" "✓ ${mvn_version}"
+                        print_status "success" "${mvn_version}"
                     else
-                        print_status "success" "✓ Maven (offline mode enabled)"
-                    fi
-                    ;;
-                dot)
-                    dot_version=$(dot -V 2>&1)
-                    print_status "success" "✓ GraphViz: ${dot_version}"
-                    # Set GRAPHVIZ_DOT if not already set
-                    if [ -z "$GRAPHVIZ_DOT" ]; then
-                        export GRAPHVIZ_DOT=$(command -v dot)
-                        MVN_OPTS="$MVN_OPTS -Dgraphviz.dot.path=$GRAPHVIZ_DOT"
+                        print_status "success" "Maven (offline mode enabled)"
                     fi
                     ;;
                 *)
-                    print_status "success" "✓ ${tool}"
+                    print_status "success" "${tool}"
                     ;;
             esac
         else
             missing_tools+=("$tool")
-            print_status "error" "✗ ${tool} not found"
+            print_status "error" "${tool} not found"
             case "$tool" in
                 java)
-                    echo "Please install Java 11 or higher:"
+                    echo "Please install Java $(pom_java_version "$UNOMI_ROOT/pom.xml") or higher:"
                     if [[ "$(uname -sm)" == "Darwin arm64" ]]; then
                         echo "Apple Silicon (M1/M2) detected, recommended options:"
                         echo "  - Download native arm64 build from: https://adoptium.net/ (recommended)"
@@ -692,8 +535,8 @@ check_requirements() {
                         echo "  - Download from: https://adoptium.net/ (recommended)"
                         echo "  - Or use your system's package manager:"
                         echo "    - macOS: brew install --cask temurin"
-                        echo "    - Ubuntu/Debian: sudo apt install openjdk-11-jdk"
-                        echo "    - CentOS/RHEL: sudo yum install java-11-openjdk-devel"
+                        echo "    - Ubuntu/Debian: sudo apt install openjdk-17-jdk"
+                        echo "    - CentOS/RHEL: sudo yum install java-17-openjdk-devel"
                     fi
                     echo "  - See BUILDING.md in the project root for more details"
                     ;;
@@ -728,35 +571,42 @@ check_requirements() {
     done
     echo
 
+    # GraphViz only draws the diagrams of the generated documentation.
+    if command_exists dot; then
+        print_status "success" "GraphViz: $(dot -V 2>&1)"
+        if [ -z "$GRAPHVIZ_DOT" ]; then
+            GRAPHVIZ_DOT=$(command -v dot)
+            export GRAPHVIZ_DOT
+        fi
+    else
+        print_status "info" "GraphViz (dot) not found: documentation diagrams will be missing"
+        echo "  - macOS: brew install graphviz; Ubuntu/Debian: sudo apt install graphviz"
+    fi
+    echo
+
     # 3. System Resources Check
     print_status "info" "Checking system resources..."
 
     # Memory check
-    if command_exists free; then
-        available_memory=$(free -m | awk '/^Mem:/{print $2}')
-        if [ "$available_memory" -lt 2048 ]; then
-            print_status "warning" "✗ Memory: ${available_memory}MB available (2048MB recommended)"
-            echo "Tips to free up memory:"
-            echo "  - Close unnecessary applications"
-            echo "  - Clear browser cache and tabs"
-            echo "  - Check for memory-intensive processes: top or htop"
-            echo "  - If using a VM, consider increasing its memory allocation"
-            has_warnings=true
-        else
-            print_status "success" "✓ Memory: ${available_memory}MB available"
-        fi
-    else
-        print_status "warning" "? Memory check not available"
-        echo "Note: Memory check is not available on macOS by default"
-        echo "You can install htop for memory monitoring: brew install htop"
+    available_memory=$(total_memory_mb)
+    if [ -z "$available_memory" ]; then
+        print_status "info" "Memory check not available on this system"
+    elif [ "$available_memory" -lt 2048 ]; then
+        print_status "warning" "Memory: ${available_memory}MB (2048MB recommended)"
+        echo "Tips to free up memory:"
+        echo "  - Close unnecessary applications"
+        echo "  - Check for memory-intensive processes: top or htop"
+        echo "  - If using a VM, consider increasing its memory allocation"
         has_warnings=true
+    else
+        print_status "success" "Memory: ${available_memory}MB"
     fi
 
     # Disk space check
     if command_exists df; then
-        available_disk=$(df -m . | awk 'NR==2 {print $4}')
+        available_disk=$(free_disk_mb .)
         if [ "$available_disk" -lt 1024 ]; then
-            print_status "warning" "✗ Disk space: ${available_disk}MB available (1024MB recommended)"
+            print_status "warning" "Disk space: ${available_disk}MB available (1024MB recommended)"
             echo "Tips to free up disk space:"
             echo "  - Clear Maven cache: rm -rf ~/.m2/repository"
             echo "  - Clear Docker images/containers if using Docker"
@@ -764,10 +614,10 @@ check_requirements() {
             echo "  - Consider running: mvn clean"
             has_warnings=true
         else
-            print_status "success" "✓ Disk space: ${available_disk}MB available"
+            print_status "success" "Disk space: ${available_disk}MB available"
         fi
     else
-        print_status "warning" "? Disk space check not available"
+        print_status "warning" "Disk space check not available"
         has_warnings=true
     fi
     echo
@@ -775,36 +625,29 @@ check_requirements() {
     # 4. Configuration Check
     print_status "info" "Checking configuration..."
 
-    # Maven settings check
-    if [ ! -f ~/.m2/settings.xml ]; then
-        print_status "warning" "✗ Maven settings.xml not found"
-        echo "Tips for Maven configuration:"
-        echo "  - Create a minimal settings.xml:"
-        echo "    mkdir -p ~/.m2"
-        echo "    echo '<settings><localRepository>\${user.home}/.m2/repository</localRepository></settings>' > ~/.m2/settings.xml"
-        echo "  - Or copy the example from: https://maven.apache.org/settings.html"
-        echo "  - See also: BUILDING.md in the project root for project-specific settings"
-        has_warnings=true
+    # Maven settings check: the build works without one, with Maven's defaults.
+    if [ -f ~/.m2/settings.xml ]; then
+        print_status "success" "Maven settings.xml found"
     else
-        print_status "success" "✓ Maven settings.xml found"
+        print_status "info" "No ~/.m2/settings.xml: Maven's defaults are used"
     fi
 
     # Debug port check if debug mode is enabled
     if [ "$DEBUG" = true ]; then
         if ! [[ "$KARAF_DEBUG_PORT" =~ ^[0-9]+$ ]] || [ "$KARAF_DEBUG_PORT" -lt 1024 ] || [ "$KARAF_DEBUG_PORT" -gt 65535 ]; then
-            print_status "error" "✗ Debug port: $KARAF_DEBUG_PORT (invalid)"
+            print_status "error" "Debug port: $KARAF_DEBUG_PORT (invalid)"
             echo "Please specify a valid port with --debug-port option"
             echo "Common debug ports: 5005 (default), 8000, 8453"
             has_errors=true
         elif command_exists nc && nc -z localhost "$KARAF_DEBUG_PORT" 2>/dev/null; then
-            print_status "error" "✗ Debug port: $KARAF_DEBUG_PORT (already in use)"
+            print_status "error" "Debug port: $KARAF_DEBUG_PORT (already in use)"
             echo "Tips:"
             echo "  - Choose a different port with --debug-port option"
             echo "  - Check what's using the port: lsof -i :$KARAF_DEBUG_PORT"
             echo "  - Kill the process using the port if necessary"
             has_errors=true
         else
-            print_status "success" "✓ Debug port: $KARAF_DEBUG_PORT available"
+            print_status "success" "Debug port: $KARAF_DEBUG_PORT available"
         fi
     fi
 
@@ -885,19 +728,20 @@ check_requirements() {
                 has_errors=true
             else
                 docker_version=$(docker --version 2>&1)
-                print_status "success" "✓ Docker available: ${docker_version}"
+                print_status "success" "Docker available: ${docker_version}"
             fi
         fi
     fi
 
-    # OpenSearch password check
-    if [ "$USE_OPENSEARCH" = true ] || [ "$AUTO_START" = "opensearch" ]; then
+    # OpenSearch password check: Karaf needs it to reach OpenSearch. Integration tests
+    # start their own OpenSearch with its own password, so they don't.
+    if [ "$NO_KARAF" != true ] && { [ "$USE_OPENSEARCH" = true ] || [ "$AUTO_START" = "opensearch" ]; }; then
         if [ -z "$UNOMI_OPENSEARCH_PASSWORD" ]; then
             print_status "error" "UNOMI_OPENSEARCH_PASSWORD is not set for OpenSearch"
             echo "When using OpenSearch, you must export UNOMI_OPENSEARCH_PASSWORD before running the build/start."
             echo "Examples:"
             echo "  export UNOMI_OPENSEARCH_PASSWORD=yourStrongPassword"
-            echo "  UNOMI_OPENSEARCH_PASSWORD=yourStrongPassword $0 --integration-tests --use-opensearch"
+            echo "  UNOMI_OPENSEARCH_PASSWORD=yourStrongPassword $0 --use-opensearch"
             has_errors=true
         fi
     fi
@@ -919,19 +763,19 @@ check_requirements() {
 
     if [ "$IT_DEBUG" = true ]; then
         if ! [[ "$IT_DEBUG_PORT" =~ ^[0-9]+$ ]] || [ "$IT_DEBUG_PORT" -lt 1024 ] || [ "$IT_DEBUG_PORT" -gt 65535 ]; then
-            print_status "error" "✗ Integration test debug port: $IT_DEBUG_PORT (invalid)"
+            print_status "error" "Integration test debug port: $IT_DEBUG_PORT (invalid)"
             echo "Please specify a valid port with --it-debug-port option"
             echo "Common debug ports: 5006 (default), 8000, 8453"
             has_errors=true
         elif command_exists nc && nc -z localhost "$IT_DEBUG_PORT" 2>/dev/null; then
-            print_status "error" "✗ Integration test debug port: $IT_DEBUG_PORT (already in use)"
+            print_status "error" "Integration test debug port: $IT_DEBUG_PORT (already in use)"
             echo "Tips:"
             echo "  - Choose a different port with --it-debug-port option"
             echo "  - Check what's using the port: lsof -i :$IT_DEBUG_PORT"
             echo "  - Kill the process using the port if necessary"
             has_errors=true
         else
-            print_status "success" "✓ Integration test debug port: $IT_DEBUG_PORT available"
+            print_status "success" "Integration test debug port: $IT_DEBUG_PORT available"
         fi
     fi
 
@@ -954,11 +798,12 @@ check_requirements() {
         echo "You can proceed, but you may encounter issues during the build"
         echo "See warnings above for recommendations"
         echo "For more information, check BUILDING.md in the project root"
-        prompt_continue "Continue despite warnings?"
     else
         print_status "success" "All requirements checked successfully"
     fi
 }
+
+check_requirements
 
 # Construct Maven command
 MVN_CMD="mvn"
@@ -1014,9 +859,8 @@ check_integration_test_env_vars() {
         detected_vars+=("Elasticsearch")
     fi
 
-    # UNOMI_OPENSEARCH_PASSWORD is required (and checked) by check_requirements when
-    # --use-opensearch is selected, so it must not be treated as a conflicting leftover
-    # variable in that case, or --integration-tests --use-opensearch would always fail.
+    # With --use-opensearch, UNOMI_OPENSEARCH_PASSWORD is the password Karaf uses after the
+    # build (see check_requirements), so it is not treated as a conflicting leftover there.
     if [ -n "${UNOMI_OPENSEARCH_CLUSTERNAME+x}" ] || \
        [ -n "${UNOMI_OPENSEARCH_ADDRESSES+x}" ] || \
        [ -n "${UNOMI_OPENSEARCH_USERNAME+x}" ] || \
@@ -1153,13 +997,40 @@ fi
 
 # Progress tracking functions
 start_timer() {
-    start_time=$(date +%s)
+    BUILD_START_SECONDS=$SECONDS
 }
 
 get_elapsed_time() {
-    local end_time=$(date +%s)
-    local elapsed=$((end_time - start_time))
-    printf "%02d:%02d" $((elapsed/60)) $((elapsed%60))
+    fmt_dur $((SECONDS - BUILD_START_SECONDS))
+}
+
+# Durations of the install phase are recorded per machine and build mode, and
+# later builds estimate from them (see scripts/lib/steps.sh).
+STEPS_STATS_FILE="${UNOMI_BUILD_STATS:-$(steps_stats_path unomi-build)}"
+STEPS_LABEL="$(git -C "$(dirname "$0")" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+
+# The build mode, which builds of comparable length share. Empty for a single
+# test, whose length says nothing about the next build.
+build_timing_name() {
+    local name=install
+    [ -z "$SINGLE_TEST" ] || return 0
+    if [ "$SKIP_CLEAN" = true ]; then name="$name-no-clean"; fi
+    if [ "$SKIP_TESTS" = true ]; then
+        name="$name-no-tests"
+    elif [ "$SKIP_UNIT_TESTS" = true ]; then
+        name="$name-no-unit-tests"
+    fi
+    if [ "$RUN_INTEGRATION_TESTS" = true ]; then
+        if [ "$USE_OPENSEARCH" = true ]; then name="$name+its-opensearch"; else name="$name+its-elasticsearch"; fi
+    fi
+    echo "$name"
+}
+
+steps_default_estimate() {
+    case "$1" in
+        *+its-*) echo 3300 ;;
+        *) echo 300 ;;
+    esac
 }
 
 # Build command
@@ -1173,8 +1044,12 @@ cat << "EOF"
 
 EOF
 echo "Building..."
-echo "Estimated time: 3-5 minutes for build, 50-60 minutes with integration tests"
 start_timer
+BUILD_TIMING_NAME="$(build_timing_name)"
+if [ -n "$BUILD_TIMING_NAME" ]; then
+    BUILD_ESTIMATE="$(estimate "$BUILD_TIMING_NAME")"
+    print_status "info" "Install estimate: about $(fmt_est "${BUILD_ESTIMATE%%$'\t'*}"), done around $(fmt_clock $(($(date +%s) + ${BUILD_ESTIMATE%%$'\t'*}))) ${GRAY}(${BUILD_TIMING_NAME}: ${BUILD_ESTIMATE#*$'\t'})${NC}"
+fi
 
 # Build phases with enhanced output
 # Apply the --no-javadoc veto now that all arguments are parsed, so it wins over --ci
@@ -1287,6 +1162,7 @@ else
     echo "Running: $MVN_CMD install $MVN_OPTS"
 fi
 INSTALL_EXIT=0
+INSTALL_START=$SECONDS
 $MVN_CMD install $MVN_OPTS || INSTALL_EXIT=$?
 if [ "$RUN_INTEGRATION_TESTS" = true ]; then
     stop_it_memory_sampler
@@ -1298,6 +1174,9 @@ if [ "$INSTALL_EXIT" -ne 0 ]; then
     exit 1
 fi
 
+if [ -n "$BUILD_TIMING_NAME" ]; then
+    record_time "$BUILD_TIMING_NAME" $((SECONDS - INSTALL_START))
+fi
 print_status "success" "Build completed in $(get_elapsed_time)"
 
 if [ "$JAVADOC" = true ]; then

@@ -22,20 +22,16 @@
 # This file contains reusable shell functions that can be used by other scripts
 # Part of the Apache Unomi Manual Generator toolkit
 
-# Color and formatting constants
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[0;33m'
-BLUE='\033[0;34m'
-PURPLE='\033[0;35m'
-CYAN='\033[0;36m'
-WHITE='\033[0;37m'
-BOLD='\033[1m'
-DIM='\033[2m'
-UNDERLINE='\033[4m'
-BLINK='\033[5m'
-REVERSE='\033[7m'
-NC='\033[0m'
+# Colours come from the library shared with build.sh and release.sh, so they
+# are left out when output is not a terminal or NO_COLOR is set.
+# shellcheck source=scripts/lib/ui.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/lib/ui.sh"
+RED="$C_RED" GREEN="$C_GREEN" YELLOW="$C_YELLOW" BLUE="$C_BLUE" CYAN="$C_CYAN"
+BOLD="$C_BOLD" DIM="$C_DIM" NC="$C_RESET"
+PURPLE="" WHITE="" UNDERLINE="" BLINK="" REVERSE=""
+if [ -n "$C_RESET" ]; then
+    PURPLE=$'\033[0;35m' WHITE=$'\033[0;37m' UNDERLINE=$'\033[4m' BLINK=$'\033[5m' REVERSE=$'\033[7m'
+fi
 
 # Logging functions
 log_info() {
@@ -93,42 +89,13 @@ log_debug() {
     fi
 }
 
-# Progress animation functions
+# Announces the work that follows. The second argument, once a duration for a
+# purely decorative animation, is ignored: the scripts no longer wait for it.
 animate_loading() {
     local message="$1"
-    local duration="${2:-3}"
-    local frames="⣾⣽⣻⢿⡿⣟⣯⣷"
-    local frame_count=${#frames}
-    local delay=0.1
-
-    # Log the start of the loading animation
+    echo -e "${CYAN}${S_RUN}${NC} $message"
     if [ -n "${MAIN_LOG:-}" ]; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') [PROGRESS] Starting: $message" >> "$MAIN_LOG"
-    fi
-
-    if ! command -v bc >/dev/null 2>&1; then
-        echo -e "${CYAN}⏳${NC} $message"
-        sleep "$duration"
-        echo -e "\r${GREEN}✅${NC} $message"
-        if [ -n "${MAIN_LOG:-}" ]; then
-            echo "$(date '+%Y-%m-%d %H:%M:%S') [PROGRESS] Completed: $message" >> "$MAIN_LOG"
-        fi
-        return
-    fi
-
-    local total_iterations=$(echo "$duration / $delay" | bc -l)
-    total_iterations=${total_iterations%.*}
-
-    for (( i=0; i<total_iterations; i++ )); do
-        local frame_index=$((i % frame_count))
-        local frame=${frames:$frame_index:1}
-        echo -ne "\r${CYAN}$frame${NC} $message"
-        sleep "$delay"
-    done
-
-    echo -e "\r${GREEN}✅${NC} $message"
-    if [ -n "${MAIN_LOG:-}" ]; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') [PROGRESS] Completed: $message" >> "$MAIN_LOG"
     fi
 }
 
