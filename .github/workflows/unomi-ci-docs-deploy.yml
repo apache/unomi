@@ -3,9 +3,19 @@
 
 name: Publish Javadoc and snapshots
 
+# A push only publishes snapshots. The commit that maven-release-plugin pushes for a
+# release has a release version: publishing from it would put the Docker image of a
+# release candidate on Docker Hub before its vote. After the vote has passed, run
+# this workflow by hand with the release tag as "ref" to publish the release image.
 on:
   push:
     branches: [master]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Tag or branch to publish from, for example unomi-root-4.0.1. Empty means the branch the workflow runs on.'
+        required: false
+        default: ''
 
 env:
   DEVELOCITY_ACCESS_KEY: ${{ secrets.DEVELOCITY_ACCESS_KEY }}
@@ -16,11 +26,39 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  version:
+    name: Read the project version
+    runs-on: ubuntu-latest
+    outputs:
+      snapshot: ${{ steps.read.outputs.snapshot }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Read the version from the root pom
+        id: read
+        run: |
+          version="$(sed -n '/<artifactId>unomi-root<\/artifactId>/,/<\/version>/s/.*<version>\(.*\)<\/version>.*/\1/p' pom.xml | head -n 1)"
+          if [ -z "${version}" ]; then
+            echo "Could not read the project version from pom.xml" >&2
+            exit 1
+          fi
+          case "${version}" in
+            *-SNAPSHOT) snapshot=true ;;
+            *) snapshot=false ;;
+          esac
+          echo "Project version ${version}, snapshot: ${snapshot}"
+          echo "snapshot=${snapshot}" >> "${GITHUB_OUTPUT}"
+
   publish-docs-and-snapshots:
     name: Publish Javadoc and snapshots
+    needs: version
+    if: needs.version.outputs.snapshot == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
       - name: Set up JDK 17
         uses: actions/setup-java@v5
         with:
@@ -50,9 +88,14 @@ jobs:
 
   publish-docker-image:
     name: Push Docker image snapshot
+    needs: version
+    # A release image is only published by hand, after the vote.
+    if: needs.version.outputs.snapshot == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
       - name: Set up JDK 17
         uses: actions/setup-java@v5
         with:
