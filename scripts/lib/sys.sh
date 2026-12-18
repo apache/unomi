@@ -26,6 +26,22 @@ if [ -n "${UNOMI_SYS_LIB_LOADED:-}" ]; then
 fi
 UNOMI_SYS_LIB_LOADED=1
 
+# Makes this script's own text tools work on bytes. Tool output and logs may
+# hold bytes that are not valid UTF-8; under a UTF-8 locale the BSD sed, tr,
+# sort and cut of macOS then stop with "Illegal byte sequence", which under
+# set -e ends the script. Shell functions shadow those commands for this
+# script and its subshells only: the programs it runs (mvn, git, svn) keep the
+# user's locale. grep and awk cope with such bytes, and are left alone: grep
+# fails by design when nothing matches, and under bash 3.2 a wrapper would
+# make each of those expected failures fire the ERR trap.
+# shellcheck disable=SC2329 # the functions replace commands used elsewhere
+use_byte_safe_text_tools() {
+  sed() { LC_ALL=C command sed "$@"; }
+  tr() { LC_ALL=C command tr "$@"; }
+  sort() { LC_ALL=C command sort "$@"; }
+  cut() { LC_ALL=C command cut "$@"; }
+}
+
 # The major version of the java on the PATH: 17 for "17.0.2", 8 for "1.8.0_292".
 java_major_version() {
   local version

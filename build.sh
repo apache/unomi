@@ -56,6 +56,7 @@ source "$UNOMI_ROOT/scripts/lib/ui.sh"
 source "$UNOMI_ROOT/scripts/lib/steps.sh"
 # shellcheck source=scripts/lib/sys.sh
 source "$UNOMI_ROOT/scripts/lib/sys.sh"
+use_byte_safe_text_tools
 
 setup_colors() {
     GREEN="$C_GREEN" CYAN="$C_CYAN" BOLD="$C_BOLD" GRAY="$C_DIM" NC="$C_RESET" MAGENTA=""

@@ -72,34 +72,40 @@ plain_mode() {
 }
 
 strip_ansi() {
-  sed $'s/\033\\[[0-9;?]*[A-Za-z]//g'
+  LC_ALL=C command sed $'s/\033\\[[0-9;?]*[A-Za-z]//g' || true
 }
 
-# Prints a line, and keeps a plain copy in RUN_LOG.
+# Prints a line, and keeps a plain copy in RUN_LOG. Output must never stop a
+# script: a closed terminal or a broken pipe is ignored here.
 out() {
-  printf '%s\n' "$*"
+  printf '%s\n' "$*" 2>/dev/null || true
   if [ -n "${RUN_LOG}" ]; then
-    printf '%s\n' "$*" | strip_ansi >> "${RUN_LOG}"
+    { printf '%s\n' "$*" | strip_ansi >> "${RUN_LOG}"; } 2>/dev/null || true
   fi
+  return 0
 }
 
 err() {
-  printf '%s\n' "$*" >&2
+  printf '%s\n' "$*" >&2 2>/dev/null || true
   if [ -n "${RUN_LOG}" ]; then
-    printf '%s\n' "$*" | strip_ansi >> "${RUN_LOG}"
+    { printf '%s\n' "$*" | strip_ansi >> "${RUN_LOG}"; } 2>/dev/null || true
   fi
+  return 0
 }
 
 clear_line() {
-  if [ "${IS_TTY}" = true ]; then printf '\r\033[K'; fi
+  if [ "${IS_TTY}" = true ]; then printf '\r\033[K' 2>/dev/null || true; fi
+  return 0
 }
 
 hide_cursor() {
-  if [ "${IS_TTY}" = true ]; then printf '\033[?25l'; fi
+  if [ "${IS_TTY}" = true ]; then printf '\033[?25l' 2>/dev/null || true; fi
+  return 0
 }
 
 show_cursor() {
-  if [ "${IS_TTY}" = true ]; then printf '\033[?25h'; fi
+  if [ "${IS_TTY}" = true ]; then printf '\033[?25h' 2>/dev/null || true; fi
+  return 0
 }
 
 # A heading, with optional dimmed details after it.
@@ -158,5 +164,5 @@ fmt_est() {
 fmt_clock() {
   local epoch="$1" format="%H:%M"
   if [ $((epoch - $(date +%s))) -gt 43200 ]; then format="%a %H:%M"; fi
-  date -r "${epoch}" "+${format}" 2>/dev/null || date -d "@${epoch}" "+${format}"
+  date -r "${epoch}" "+${format}" 2>/dev/null || date -d "@${epoch}" "+${format}" 2>/dev/null || printf '%s' '--:--'
 }

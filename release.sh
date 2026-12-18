@@ -55,7 +55,7 @@ STATS_FILE="${UNOMI_RELEASE_STATS:-${XDG_STATE_HOME:-${HOME}/.local/state}/unomi
 # Runs of a step kept for its estimate.
 STATS_WINDOW=5
 
-ALL_CHECKS="tools java docker disk version branch snapshots tag git-push published staged staging vote maven-settings gpg keys svn-auth jira ci workdir"
+ALL_CHECKS="tools java docker containers disk version branch snapshots tag git-push published staged staging vote maven-settings gpg keys svn-auth jira ci workdir"
 LISTS_API="https://lists.apache.org/api/stats.lua?list=dev&domain=unomi.apache.org"
 LISTS_THREAD_URL="https://lists.apache.org/thread"
 
@@ -81,12 +81,17 @@ Options
   --repo-id ID            Nexus staging repository, for example ${STAGING_PREFIX}1033.
   --gpg-key KEY           Key to sign with. Default: gpg's default key.
   --svn-username USER     dist.apache.org user. The password is read from SVN_PASSWORD.
+  --svn-password-file F   Read the dist.apache.org password from the first line of F when
+                          SVN_PASSWORD is not set. F must be readable by its owner only.
   --work-dir DIR          Default: target/release/VERSION next to this script.
   --skip-check NAMES      Comma-separated checks to skip. Use with care.
   --resume                Continue a run that stopped. Finished steps are skipped.
   --fresh                 Archive a previous run that never reached release:prepare, and start again.
   --yes                   Answer yes to the confirmation.
   --non-interactive       Never prompt. Fail instead when an answer or a credential is missing.
+  --unattended            --yes and --non-interactive, and everything the command needs must
+                          be given up front: --gpg-key, --svn-username and the svn password.
+                          The checks then fail on anything that could stop for a question.
   --verbose               Stream every command's output instead of a progress line.
   --dry-run               rollback and cancel: print what would be done, change nothing.
   --delete-tag            cancel: delete the tag instead of renaming it to TAG-rcN.
@@ -120,9 +125,16 @@ Progress estimates use the median of the last ${STATS_WINDOW} complete runs of e
 the same hardware, recorded in ${STATS_FILE}
 (set UNOMI_RELEASE_STATS to use another file).
 
-Unattended example (the passphrase must already be cached by gpg-agent):
-  SVN_PASSWORD=... ${SCRIPT_NAME} run --version 4.0.2 --branch master \\
-      --gpg-key KEY_ID --svn-username ASF_ID --yes --non-interactive
+Unattended runs. gpg-agent must already hold the passphrase (sign anything once
+with the key), git must push to gitbox through a credential helper, and Maven's
+settings.xml must hold the Nexus credentials. Check first, then run:
+  ${SCRIPT_NAME} check --version 4.0.2 --unattended --gpg-key KEY_ID \\
+      --svn-username ASF_ID --svn-password-file ~/.unomi-release-svn
+  ${SCRIPT_NAME} run --version 4.0.2 --unattended --gpg-key KEY_ID \\
+      --svn-username ASF_ID --svn-password-file ~/.unomi-release-svn
+The passphrase is never read from an option or a file. Signing is tested again
+before each step that signs, so an expired passphrase stops the run at a step
+boundary, where --resume continues, instead of leaving it waiting for an answer.
 EOF
 }
 
@@ -141,8 +153,11 @@ WORK_DIR=""
 SKIP_CHECKS=""
 RESUME=false
 FRESH=false
+REPO_ID_OPTION=false
 ASSUME_YES=false
 NON_INTERACTIVE=false
+UNATTENDED=false
+SVN_PASSWORD_FILE=""
 VERBOSE=false
 DRY_RUN=false
 TAG_POLICY=""
@@ -160,7 +175,7 @@ while [ $# -gt 0 ]; do
     --version) need_value "$@"; RELEASE_VERSION="$2"; shift 2 ;;
     --branch) need_value "$@"; BRANCH="$2"; shift 2 ;;
     --next-version) need_value "$@"; NEXT_VERSION="$2"; shift 2 ;;
-    --repo-id) need_value "$@"; REPO_ID="$2"; shift 2 ;;
+    --repo-id) need_value "$@"; REPO_ID="$2"; REPO_ID_OPTION=true; shift 2 ;;
     --gpg-key) need_value "$@"; GPG_KEY="$2"; shift 2 ;;
     --svn-username) need_value "$@"; SVN_USERNAME="$2"; shift 2 ;;
     --work-dir) need_value "$@"; WORK_DIR="$2"; shift 2 ;;
@@ -169,6 +184,8 @@ while [ $# -gt 0 ]; do
     --fresh) FRESH=true; shift ;;
     --yes) ASSUME_YES=true; shift ;;
     --non-interactive) NON_INTERACTIVE=true; shift ;;
+    --unattended) UNATTENDED=true; ASSUME_YES=true; NON_INTERACTIVE=true; shift ;;
+    --svn-password-file) need_value "$@"; SVN_PASSWORD_FILE="$2"; shift 2 ;;
     --verbose) VERBOSE=true; shift ;;
     --dry-run) DRY_RUN=true; shift ;;
     --delete-tag) TAG_POLICY=delete; shift ;;
@@ -195,6 +212,10 @@ if [ "${COMMAND}" != stats ]; then
     exit 2
   fi
 fi
+if [ "${DRY_RUN}" = true ] && [ "${COMMAND}" != rollback ] && [ "${COMMAND}" != cancel ]; then
+  echo "--dry-run only applies to rollback and cancel: ${COMMAND} has no dry run and would have changed things for real." >&2
+  exit 2
+fi
 for name in ${SKIP_CHECKS//,/ }; do
   case " ${ALL_CHECKS} " in
     *" ${name} "*) ;;
@@ -204,6 +225,42 @@ done
 if [ "${RESUME}" = true ] && [ "${FRESH}" = true ]; then
   echo "--resume and --fresh cannot be used together." >&2
   exit 2
+fi
+
+if [ -n "${SVN_PASSWORD_FILE}" ] && [ -z "${SVN_PASSWORD:-}" ]; then
+  if [ ! -r "${SVN_PASSWORD_FILE}" ]; then
+    echo "--svn-password-file: cannot read ${SVN_PASSWORD_FILE}." >&2
+    exit 2
+  fi
+  # shellcheck disable=SC2012 # one known file, and stat differs between macOS and Linux
+  case "$(ls -ld "${SVN_PASSWORD_FILE}" | cut -c5-10)" in
+    ------) ;;
+    *) echo "--svn-password-file: ${SVN_PASSWORD_FILE} is readable by others. Run chmod 600 on it." >&2; exit 2 ;;
+  esac
+  IFS= read -r SVN_PASSWORD < "${SVN_PASSWORD_FILE}" || true
+  if [ -z "${SVN_PASSWORD}" ]; then
+    echo "--svn-password-file: the first line of ${SVN_PASSWORD_FILE} is empty." >&2
+    exit 2
+  fi
+fi
+
+# Unattended: nothing may be left to a default, a keychain or a question.
+if [ "${UNATTENDED}" = true ]; then
+  missing=""
+  case "${COMMAND}" in
+    check|run|stage-1)
+      if [ -z "${GPG_KEY}" ]; then missing="${missing}  --gpg-key KEY           the key to sign with\n"; fi ;;
+  esac
+  case "${COMMAND}" in
+    check|run|stage-2|rollback|cancel)
+      if [ -z "${SVN_USERNAME}" ]; then missing="${missing}  --svn-username USER     your ASF id\n"; fi
+      if [ -z "${SVN_PASSWORD:-}" ]; then missing="${missing}  SVN_PASSWORD or --svn-password-file   the dist.apache.org password\n"; fi ;;
+  esac
+  if [ -n "${missing}" ]; then
+    echo "--unattended needs these for ${COMMAND}:" >&2
+    printf '%b' "${missing}" >&2
+    exit 2
+  fi
 fi
 
 TAG="unomi-root-${RELEASE_VERSION}"
@@ -223,6 +280,7 @@ source "${LIB_DIR}/ui.sh"
 source "${LIB_DIR}/steps.sh"
 # shellcheck source=scripts/lib/sys.sh
 source "${LIB_DIR}/sys.sh"
+use_byte_safe_text_tools
 
 STEPS_STATS_FILE="${STATS_FILE}"
 STEPS_WINDOW="${STATS_WINDOW}"
@@ -236,21 +294,198 @@ RUN_LOG_DIR=""
 # ---------------------------------------------------------------------------
 # Errors and clean-up
 
-TMP_DIRS=()
 ERR_LEVEL=0
+LOCK_DIR=""
+LOCK_HELD=false
+INTERRUPTED=""
+NO_RESUME_HINT=false
+ACT_STARTED=false
+TMP_ROOT=""
+CONTAINERS_BEFORE=""
+IT_CONTAINERS="itests-elasticsearch itests-opensearch"
 
-cleanup() {
-  local dir
-  show_cursor
-  for dir in ${TMP_DIRS[@]+"${TMP_DIRS[@]}"}; do
-    rm -rf "${dir}"
+# Integration-test containers that exist now.
+test_containers() {
+  docker ps -a --format '{{.Names}}' 2>/dev/null | awk -v names=" ${IT_CONTAINERS} " 'index(names, " " $0 " ")' | tr '\n' ' ' || true
+}
+
+# A build stopped with KILL cannot stop the containers it started: remove the
+# ones that appeared during the stopped step.
+remove_test_containers() {
+  local name
+  for name in $(test_containers); do
+    case " ${CONTAINERS_BEFORE} " in *" ${name} "*) continue ;; esac
+    if docker rm -f "${name}" >/dev/null 2>&1; then
+      err "  ${C_DIM}removed integration-test container ${name} left by the stopped step${C_RESET}"
+    fi
   done
+  return 0
+}
+
+# Runs on every exit of the main shell: success, error, die, or a signal. It
+# must not fail, and it is the one place that stops a running step, records
+# it as failed and says what was published, so no exit path leaves a build
+# running or the state unexplained.
+cleanup() {
+  local code=$? stopped=false
+  if [ "${BASH_SUBSHELL}" -gt 0 ]; then return "${code}"; fi
+  trap - ERR INT TERM HUP
+  set +e
+  show_cursor
+  if [ -n "${STEP_PID:-}" ] || [ -n "${CURRENT_STEP:-}" ]; then
+    clear_line
+    if steps_abort; then stopped=true; fi
+  fi
+  if [ "${stopped}" = true ]; then
+    err ""
+    if [ -n "${INTERRUPTED}" ]; then
+      err "${C_YELLOW}${S_WARN} Interrupted${C_RESET} (${INTERRUPTED}) during ${C_BOLD}${CURRENT_STEP}${C_RESET} after $(fmt_dur $((SECONDS - CURRENT_STEP_START))). The step was stopped."
+    else
+      err "${C_RED}${S_FAIL} Stopped${C_RESET} during ${C_BOLD}${CURRENT_STEP}${C_RESET} after $(fmt_dur $((SECONDS - CURRENT_STEP_START))). The step was stopped."
+    fi
+    if [ -n "${STEP_LOG:-}" ]; then err "  ${C_DIM}Step log:${C_RESET} $(pretty_path "${STEP_LOG}")"; fi
+  fi
+  if [ "${stopped}" = true ]; then remove_test_containers; fi
+  if [ "${code}" -ne 0 ] && [ "${NO_RESUME_HINT}" != true ]; then
+    case "${COMMAND:-}" in
+      run|stage-1|close|stage-2) report_release_state; resume_hint ;;
+      rollback|cancel)
+        if [ "${ACT_STARTED}" = true ] && [ "${DRY_RUN}" != true ]; then
+          err ""
+          err "${C_YELLOW}${S_WARN}${C_RESET} The undo stopped part way. Run the same command again: it looks at what is still there and undoes only that."
+        fi
+        ;;
+    esac
+  fi
+  if [ -n "${TMP_ROOT}" ]; then rm -rf "${TMP_ROOT}"; fi
+  release_lock
+  return "${code}"
 }
 trap cleanup EXIT
+TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/unomi-release.XXXXXX")"
+# Network calls must not hang forever: git gives up on a stalled transfer.
+export GIT_HTTP_LOW_SPEED_LIMIT="${GIT_HTTP_LOW_SPEED_LIMIT:-1000}" GIT_HTTP_LOW_SPEED_TIME="${GIT_HTTP_LOW_SPEED_TIME:-120}"
 
 resume_hint() {
+  err ""
   err "  ${C_DIM}Fix the cause, then continue:${C_RESET} ${SCRIPT_NAME} ${COMMAND} --version ${RELEASE_VERSION} --resume"
-  err "  ${C_DIM}Or abandon this candidate:${C_RESET}     ${SCRIPT_NAME} rollback --version ${RELEASE_VERSION}"
+  if is_done prepare-started; then
+    err "  ${C_DIM}Or abandon this candidate:${C_RESET}     ${SCRIPT_NAME} rollback --version ${RELEASE_VERSION}"
+  else
+    err "  ${C_DIM}Or start again from scratch:${C_RESET}   ${SCRIPT_NAME} ${COMMAND} --version ${RELEASE_VERSION} --fresh"
+  fi
+}
+
+# What a stopped run left on the shared services, from the state file. Each
+# write step records "<step>-started" before it changes anything.
+report_release_state() {
+  [ -n "${STATE_FILE:-}" ] && [ -f "${STATE_FILE}" ] || return 0
+  err ""
+  err "${C_BOLD}State of ${RELEASE_VERSION}${C_RESET}"
+  if ! is_done prepare-started; then
+    err "  ${S_OK} Nothing was published: gitbox, Nexus staging and dist.apache.org are unchanged."
+    if is_done snapshot-deploy; then
+      err "  ${S_DOT} ${RELEASE_VERSION}-SNAPSHOT artifacts were deployed to the snapshot repository; that is harmless."
+    fi
+    return 0
+  fi
+  if is_done prepare; then
+    err "  ${S_WARN} gitbox: tag ${TAG} and the two release commits are pushed to ${BRANCH}."
+  else
+    err "  ${S_WARN} gitbox: release:prepare started; the release commits and tag ${TAG} may be pushed."
+  fi
+  local repo="${REPO_ID:-$(saved_param REPO_ID)}"
+  if is_done close; then
+    err "  ${S_WARN} Nexus: staging repository ${repo:-(id not recorded)} is closed, not released."
+  elif is_done close-started; then
+    err "  ${S_WARN} Nexus: closing staging repository ${repo:-(id not recorded)} started; it may be closed already."
+  elif is_done perform; then
+    err "  ${S_WARN} Nexus: the artifacts are in an open staging repository${repo:+ (${repo})}."
+  elif is_done perform-started; then
+    err "  ${S_WARN} Nexus: release:perform started; a staging repository may hold a partial upload."
+  else
+    err "  ${S_OK} Nexus: nothing staged."
+  fi
+  if is_done dist; then
+    err "  ${S_WARN} dist.apache.org: the vote files are committed to dist/dev/unomi/${RELEASE_VERSION}."
+  elif is_done dist-started; then
+    err "  ${S_WARN} dist.apache.org: the svn commit to dist/dev/unomi/${RELEASE_VERSION} started; check whether it went through."
+  else
+    err "  ${S_OK} dist.apache.org: unchanged."
+  fi
+}
+
+# One command at a time per version: a second run would share the clone, the
+# state file and the staging repository.
+acquire_lock() {
+  local pid
+  LOCK_DIR="$(dirname "${STATS_FILE}")/locks/${RELEASE_VERSION}"
+  mkdir -p "$(dirname "${LOCK_DIR}")"
+  if ! ln -s "$$" "${LOCK_DIR}" 2>/dev/null; then
+    pid="$(readlink "${LOCK_DIR}" 2>/dev/null || true)"
+    if [ -n "${pid}" ] && kill -0 "${pid}" 2>/dev/null && ps -o command= -p "${pid}" 2>/dev/null | grep -F "$(basename "$0")" >/dev/null; then
+      NO_RESUME_HINT=true
+      die "Another ${SCRIPT_NAME} (pid ${pid}) is working on ${RELEASE_VERSION}. Wait for it to finish. If it is not running, remove the lock: rm ${LOCK_DIR}"
+    fi
+    # The owner is gone: take the lock over.
+    rm -f "${LOCK_DIR}"
+    # Two runs can both find the lock stale, and the second one's rm then
+    # removes the first one's new lock: whoever does not hold it a moment
+    # later has lost.
+    if ! ln -s "$$" "${LOCK_DIR}" 2>/dev/null || ! sleep 1 || [ "$(readlink "${LOCK_DIR}" 2>/dev/null || true)" != "$$" ]; then
+      NO_RESUME_HINT=true
+      die "Another ${SCRIPT_NAME} took the lock for ${RELEASE_VERSION} at the same time. Run this again once it is done."
+    fi
+  fi
+  LOCK_HELD=true
+}
+
+release_lock() {
+  if [ "${LOCK_HELD}" = true ] && [ "$(readlink "${LOCK_DIR}" 2>/dev/null || true)" = "$$" ]; then
+    rm -f "${LOCK_DIR}"
+  fi
+  LOCK_HELD=false
+  return 0
+}
+
+# Tools still working in the work directory, such as a build left behind by a
+# run that was killed: a new run would race with them. Shells and editors
+# opened there to read the logs do not count.
+leftover_pids() {
+  local pid comm
+  local dir
+  [ -d "${WORK_DIR}" ] || return 0
+  # lsof prints resolved paths (/private/tmp for /tmp on macOS).
+  dir="$(cd "${WORK_DIR}" && pwd -P)"
+  # By working directory, and by command line: the svn commit of the vote files
+  # names the work directory, and the Nexus close, drop and release goals run
+  # from a temporary directory.
+  for pid in $( { if command -v lsof >/dev/null 2>&1; then
+        lsof -w -d cwd -Fpn 2>/dev/null | awk -v dir="${dir}" '
+          /^p/ { pid = substr($0, 2) }
+          /^n/ { path = substr($0, 2); if (path == dir || index(path, dir "/") == 1) print pid }' || true
+      fi
+      ps -axo pid=,command= 2>/dev/null | awk -v dir="${dir}/" -v lit="${WORK_DIR}/" -v plugin="${NEXUS_PLUGIN%:*}" '
+          index($0, dir) || index($0, lit) || (index($0, plugin) && $0 ~ /:rc-(close|drop|release)/) { print $1 }' || true
+    } | grep -v "^$$\$" | sort -u || true); do
+    comm="$(ps -o comm= -p "${pid}" 2>/dev/null || true)"
+    case "${comm##*/}" in
+      java|mvn|git|git-*|svn|gpg|gpg2|curl|zip|unzip|tar|shasum|docker) printf '%s ' "${pid}" ;;
+    esac
+  done
+  return 0
+}
+
+guard_work_dir() {
+  local pids
+  acquire_lock
+  pids="$(leftover_pids)"
+  if [ -n "${pids// /}" ]; then
+    err "${C_RED}${S_FAIL}${C_RESET} Processes from an earlier run are still working in $(pretty_path "${WORK_DIR}"):"
+    ps -o pid=,etime=,command= -p "$(printf '%s' "${pids% }" | tr ' ' ',')" 2>/dev/null | cut -c1-160 | sed 's/^/    /' >&2 || true
+    NO_RESUME_HINT=true
+    die "Stop them first (kill ${pids% }), then run this again."
+  fi
 }
 
 on_error() {
@@ -265,21 +500,15 @@ on_error() {
 }
 trap 'on_error $? $LINENO "$BASH_COMMAND"' ERR
 
-on_interrupt() {
-  trap - INT TERM
-  clear_line
-  show_cursor
-  steps_kill_running
-  err ""
-  if [ -n "${CURRENT_STEP}" ]; then
-    err "${C_YELLOW}${S_WARN} Interrupted${C_RESET} during ${C_BOLD}${CURRENT_STEP}${C_RESET} after $(fmt_dur $((SECONDS - CURRENT_STEP_START)))."
-    resume_hint
-  else
-    err "${C_YELLOW}${S_WARN} Interrupted.${C_RESET}"
-  fi
-  exit 130
+# The EXIT trap does the clean-up; a signal only records why we stop.
+on_signal() {
+  INTERRUPTED="$1"
+  trap - INT TERM HUP
+  exit "$2"
 }
-trap on_interrupt INT TERM
+trap 'on_signal Ctrl-C 130' INT
+trap 'on_signal TERM 143' TERM
+trap 'on_signal "terminal closed" 129' HUP
 
 die() {
   clear_line
@@ -287,11 +516,10 @@ die() {
   exit 1
 }
 
+# Called as $(make_tmp_dir), so it runs in a subshell: the directories go
+# under TMP_ROOT, which the main shell made and the EXIT trap removes.
 make_tmp_dir() {
-  local dir
-  dir="$(mktemp -d "${TMPDIR:-/tmp}/unomi-release.XXXXXX")"
-  TMP_DIRS+=("${dir}")
-  echo "${dir}"
+  mktemp -d "${TMP_ROOT}/dir.XXXXXX"
 }
 
 run_in() {
@@ -318,7 +546,7 @@ confirm() {
     die "Confirmation needed: $1 Pass --yes to answer yes."
   fi
   printf '%s' "${C_CYAN}?${C_RESET} $1 ${C_BOLD}Type yes to continue:${C_RESET} "
-  read -r answer
+  read -r answer || die "No answer (input closed). Run it in a terminal, or pass --yes."
   if [ -n "${RUN_LOG}" ]; then printf '? %s %s\n' "$1" "${answer}" >> "${RUN_LOG}"; fi
   [ "${answer}" = "yes" ] || die "Stopped. Nothing more was done."
 }
@@ -410,6 +638,18 @@ steps_foreground() {
 }
 
 steps_before_step() {
+  # Without a terminal, a passphrase gpg-agent no longer holds would leave the
+  # step waiting on a pinentry nobody sees. Stop here instead; this also
+  # restarts the agent's cache timer.
+  if [ "${NON_INTERACTIVE}" = true ]; then
+    case "$1" in
+      build|verify-source|prepare|perform)
+        if ! can_sign_without_prompt; then
+          die "gpg-agent no longer holds the passphrase of ${GPG_FINGERPRINT:-the signing key}, and $1 signs. Unlock the key (sign anything once), then run again with --resume."
+        fi ;;
+    esac
+  fi
+  CONTAINERS_BEFORE="$(test_containers)"
   if [ "$1" = perform ] && is_done perform-started; then
     note "release:perform ran before and stopped: Nexus may hold a partial staging repository."
     note "The close step lists the open repositories and stops if there is more than one."
@@ -421,9 +661,8 @@ steps_after_step() {
   REPO_ID="${REPO_ID:-$(saved_param REPO_ID)}"
 }
 
-steps_on_failure() {
-  resume_hint
-}
+# The EXIT trap reports the state and how to continue.
+steps_on_failure() { :; }
 
 # ---------------------------------------------------------------------------
 # Helpers for external services
@@ -439,6 +678,10 @@ nexus() {
 list_staging_repos() {
   local output
   output="$(nexus rc-list)" || return 1
+  # Without the listing's header and Maven's success line, the output says
+  # nothing about which repositories exist.
+  printf '%s\n' "${output}" | grep -E 'ID[[:space:]]+State' >/dev/null || return 1
+  printf '%s\n' "${output}" | grep -F 'BUILD SUCCESS' >/dev/null || return 1
   printf '%s\n' "${output}" | sed -n "s/.*\(${STAGING_PREFIX}[0-9][0-9]*\)[[:space:]][[:space:]]*\([A-Z][A-Z]*\).*/\1 \2/p"
 }
 
@@ -446,18 +689,64 @@ staging_url() {
   echo "${NEXUS_URL}/content/repositories/$1/org/apache/unomi"
 }
 
-url_exists() {
+# Probes of the shared services answer 0 (present), 1 (absent) or 2 (could not
+# tell: network, auth or server error). Decisions that change or skip shared
+# state must not take an error for "absent": they use the *_or_die forms.
+url_state() {
   local code
-  code="$(curl -sS -o /dev/null -w '%{http_code}' -I "$1" 2>/dev/null || true)"
-  [ "${code}" = "200" ]
+  code="$(curl -sS --connect-timeout 20 --max-time 60 -o /dev/null -w '%{http_code}' -I "$1" 2>/dev/null || true)"
+  case "${code}" in
+    200) return 0 ;;
+    404|410) return 1 ;;
+    *) return 2 ;;
+  esac
+}
+url_exists() { url_state "$1"; }
+url_exists_or_die() {
+  local rc=0
+  url_state "$1" || rc=$?
+  if [ "${rc}" -eq 2 ]; then die "Could not tell whether $1 exists (network or server error). Nothing more was done; try again."; fi
+  return "${rc}"
 }
 
-svn_path_exists() {
-  svn ls --non-interactive "$1" >/dev/null 2>&1
+svn_path_state() {
+  local output
+  if output="$(svn ls --non-interactive --config-option servers:global:http-timeout=60 "$1" 2>&1 >/dev/null)"; then
+    return 0
+  fi
+  case "${output}" in
+    *W160013*|*E200009*|*E170000*|*"non-existent"*) return 1 ;;
+    *) return 2 ;;
+  esac
+}
+svn_path_exists() { svn_path_state "$1"; }
+svn_path_exists_or_die() {
+  local rc=0
+  svn_path_state "$1" || rc=$?
+  if [ "${rc}" -eq 2 ]; then die "Could not read $1 (network or credentials). Nothing more was done; try again."; fi
+  return "${rc}"
 }
 
-remote_tag_exists() {
-  [ -n "$(git ls-remote --tags "${GITBOX_URL}" "refs/tags/$1")" ]
+remote_tag_state() {
+  local rc=0
+  git ls-remote --exit-code --tags "${GITBOX_URL}" "refs/tags/$1" >/dev/null 2>&1 || rc=$?
+  case "${rc}" in
+    0) return 0 ;;
+    2) return 1 ;;
+    *) return 2 ;;
+  esac
+}
+remote_tag_exists() { remote_tag_state "$1"; }
+remote_tag_exists_or_die() {
+  local rc=0
+  remote_tag_state "$1" || rc=$?
+  if [ "${rc}" -eq 2 ]; then die "Could not read the tags on gitbox (network or credentials). Nothing more was done; try again."; fi
+  return "${rc}"
+}
+# The commit a tag on gitbox points to, or nothing.
+remote_tag_commit() {
+  git ls-remote --tags "${GITBOX_URL}" "refs/tags/$1" "refs/tags/$1^{}" 2>/dev/null \
+    | awk '{ sha = $1 } END { print sha }'
 }
 
 # Succeeds when svn can authenticate to dist.apache.org without asking anything:
@@ -484,7 +773,7 @@ svn_write() {
   local args=()
   if [ -n "${SVN_USERNAME}" ]; then args+=(--username "${SVN_USERNAME}"); fi
   if [ -n "${SVN_PASSWORD:-}" ]; then
-    printf '%s' "${SVN_PASSWORD}" | svn "$@" ${args[@]+"${args[@]}"} --password-from-stdin --non-interactive
+    printf '%s' "${SVN_PASSWORD}" | svn "$@" ${args[@]+"${args[@]}"} --password-from-stdin --non-interactive --no-auth-cache
   elif [ "${NON_INTERACTIVE}" = true ]; then
     svn "$@" ${args[@]+"${args[@]}"} < /dev/null
   else
@@ -502,7 +791,7 @@ gpg_fingerprint() {
     gpg --batch --list-secret-keys --with-colons "${GPG_KEY}" 2>/dev/null | awk -F: '/^fpr:/ && !seen { print $10; seen = 1 }'
   else
     local default_key
-    default_key="$(gpgconf --list-options gpg 2>/dev/null | awk -F: '$1 == "default-key" { gsub(/"/, "", $10); print $10 }')"
+    default_key="$(gpgconf --list-options gpg 2>/dev/null | awk -F: '$1 == "default-key" { gsub(/"/, "", $10); print $10 }' || true)"
     gpg --batch --list-secret-keys --with-colons ${default_key:+"${default_key}"} 2>/dev/null | awk -F: '/^fpr:/ && !seen { print $10; seen = 1 }'
   fi
 }
@@ -639,6 +928,22 @@ check_docker() {
   fi
 }
 
+# The build starts the integration-test search engines under fixed names and
+# ports. A container left by an earlier build makes it fail hours later.
+check_containers() {
+  local names
+  if is_done build; then
+    ok containers "build already done"
+    return
+  fi
+  names="$(docker ps -a --format '{{.Names}}' 2>/dev/null | grep -E '^itests-(elasticsearch|opensearch)$' | tr '\n' ' ' || true)"
+  if [ -n "${names}" ]; then
+    fail containers "integration-test containers already exist: ${names}; stop the build using them, then: docker rm -f ${names% }"
+  else
+    ok containers "no integration-test containers left over"
+  fi
+}
+
 check_disk() {
   local free_gb
   free_gb=$(( $(free_disk_mb "${WORK_DIR}") / 1024 ))
@@ -650,7 +955,11 @@ check_disk() {
 }
 
 check_tag() {
-  if remote_tag_exists "${TAG}"; then
+  local rc=0
+  remote_tag_state "${TAG}" || rc=$?
+  if [ "${rc}" -eq 2 ]; then
+    fail tag "could not read the tags on gitbox"
+  elif [ "${rc}" -eq 0 ]; then
     fail tag "${TAG} already exists on gitbox; undo the earlier candidate first (cancel, or rollback if it never went to a vote)"
   else
     ok tag "${TAG} is free"
@@ -668,11 +977,16 @@ check_git_push() {
 }
 
 check_published() {
-  if ! svn_path_exists "${DIST_RELEASE_URL}"; then
+  local dist=0 central=0
+  svn_path_state "${DIST_RELEASE_URL}/${RELEASE_VERSION}" || dist=$?
+  url_state "${CENTRAL_URL}/org/apache/unomi/unomi-root/${RELEASE_VERSION}/unomi-root-${RELEASE_VERSION}.pom" || central=$?
+  if ! svn_path_exists "${DIST_RELEASE_URL}" || [ "${dist}" -eq 2 ]; then
     fail published "cannot read ${DIST_RELEASE_URL}"
-  elif svn_path_exists "${DIST_RELEASE_URL}/${RELEASE_VERSION}"; then
+  elif [ "${dist}" -eq 0 ]; then
     fail published "${RELEASE_VERSION} is already on dist/release"
-  elif url_exists "${CENTRAL_URL}/org/apache/unomi/unomi-root/${RELEASE_VERSION}/unomi-root-${RELEASE_VERSION}.pom"; then
+  elif [ "${central}" -eq 2 ]; then
+    fail published "cannot read Maven Central"
+  elif [ "${central}" -eq 0 ]; then
     fail published "${RELEASE_VERSION} is already on Maven Central"
   else
     ok published "${RELEASE_VERSION} is not released yet"
@@ -689,7 +1003,9 @@ vote_threads() {
 import json, re, sys
 version = re.escape(sys.argv[1])
 data = json.load(sys.stdin)
-for e in sorted(data.get("emails", []), key=lambda e: e.get("epoch", 0)):
+if not isinstance(data, dict) or not isinstance(data.get("emails"), list):
+    sys.exit(1)
+for e in sorted(data["emails"], key=lambda e: e.get("epoch", 0)):
     subject = " ".join(e.get("subject", "").split())
     if re.match(r"(re|fwd?|aw)\s*:", subject, re.I):
         continue
@@ -725,9 +1041,11 @@ check_vote() {
 }
 
 check_staged() {
-  if ! svn_path_exists "${DIST_DEV_URL}"; then
+  local rc=0
+  svn_path_state "${DIST_DEV_URL}/${RELEASE_VERSION}" || rc=$?
+  if ! svn_path_exists "${DIST_DEV_URL}" || [ "${rc}" -eq 2 ]; then
     fail staged "cannot read ${DIST_DEV_URL}"
-  elif svn_path_exists "${DIST_DEV_URL}/${RELEASE_VERSION}"; then
+  elif [ "${rc}" -eq 0 ]; then
     fail staged "${DIST_DEV_URL}/${RELEASE_VERSION} exists; undo the earlier candidate first (cancel, or rollback if it never went to a vote)"
   else
     ok staged "nothing for ${RELEASE_VERSION} on dist/dev"
@@ -768,15 +1086,22 @@ check_maven_settings() {
   fi
 }
 
+can_sign_without_prompt() {
+  local fpr="${GPG_FINGERPRINT:-}"
+  if [ -z "${fpr}" ]; then fpr="$(gpg_fingerprint || true)"; fi
+  [ -n "${fpr}" ] || return 1
+  printf 'unomi' | gpg --batch --yes --pinentry-mode error --local-user "${fpr}" --output /dev/null --sign 2>/dev/null
+}
+
 check_gpg() {
   local fpr validity count ttl max_ttl
-  fpr="$(gpg_fingerprint)"
+  fpr="$(gpg_fingerprint || true)"
   if [ -z "${fpr}" ]; then
     fail gpg "no secret key${GPG_KEY:+ matching ${GPG_KEY}}"
     return
   fi
   GPG_FINGERPRINT="${fpr}"
-  validity="$(gpg --batch --list-secret-keys --with-colons "${fpr}" 2>/dev/null | awk -F: '/^sec:/ && !seen { print $2; seen = 1 }')"
+  validity="$(gpg --batch --list-secret-keys --with-colons "${fpr}" 2>/dev/null | awk -F: '/^sec:/ && !seen { print $2; seen = 1 }' || true)"
   case "${validity}" in
     e) fail gpg "key ${fpr} has expired"; return ;;
     r) fail gpg "key ${fpr} is revoked"; return ;;
@@ -786,8 +1111,8 @@ check_gpg() {
     warn gpg "${count} secret keys and no --gpg-key; Maven will sign with gpg's default (${fpr})"
   fi
   if [ "${NON_INTERACTIVE}" = true ]; then
-    if ! printf 'unomi' | gpg --batch --yes --pinentry-mode error --local-user "${fpr}" --output /dev/null --sign 2>/dev/null; then
-      fail gpg "cannot sign without a prompt; unlock the key in gpg-agent first"
+    if ! can_sign_without_prompt; then
+      fail gpg "cannot sign without a prompt; unlock the key in gpg-agent first (sign anything once with it)"
       return
     fi
   else
@@ -797,8 +1122,8 @@ check_gpg() {
       return
     fi
   fi
-  ttl="$(gpgconf --list-options gpg-agent 2>/dev/null | awk -F: '$1 == "default-cache-ttl" { print ($10 != "" ? $10 : $8) }')"
-  max_ttl="$(gpgconf --list-options gpg-agent 2>/dev/null | awk -F: '$1 == "max-cache-ttl" { print ($10 != "" ? $10 : $8) }')"
+  ttl="$(gpgconf --list-options gpg-agent 2>/dev/null | awk -F: '$1 == "default-cache-ttl" { print ($10 != "" ? $10 : $8) }' || true)"
+  max_ttl="$(gpgconf --list-options gpg-agent 2>/dev/null | awk -F: '$1 == "max-cache-ttl" { print ($10 != "" ? $10 : $8) }' || true)"
   if [ "${ttl:-0}" -lt "${MIN_GPG_CACHE_TTL}" ] || [ "${max_ttl:-0}" -lt "${MIN_GPG_MAX_CACHE_TTL}" ]; then
     fail_or_warn gpg "gpg-agent keeps the passphrase ${ttl:-?}s (max ${max_ttl:-?}s), so it will ask again mid-build. Set default-cache-ttl ${MIN_GPG_CACHE_TTL} and max-cache-ttl ${MIN_GPG_MAX_CACHE_TTL} in ~/.gnupg/gpg-agent.conf, then run gpgconf --reload gpg-agent"
   else
@@ -809,7 +1134,7 @@ check_gpg() {
 
 check_keys() {
   local keys
-  [ -n "${GPG_FINGERPRINT:-}" ] || GPG_FINGERPRINT="$(gpg_fingerprint)"
+  if [ -z "${GPG_FINGERPRINT:-}" ]; then GPG_FINGERPRINT="$(gpg_fingerprint || true)"; fi
   if [ -z "${GPG_FINGERPRINT}" ]; then
     fail keys "no signing key to look for"
     return
@@ -825,10 +1150,32 @@ check_keys() {
   fi
 }
 
+# dist.apache.org answers 401 to a read that carries a wrong user or password,
+# so the supplied password can be tested without writing anything. The
+# credentials go to curl on its standard input, never on its command line.
+# Prints the HTTP status.
+svn_password_status() {
+  local user="${SVN_USERNAME//\\/\\\\}" pass="${SVN_PASSWORD//\\/\\\\}"
+  user="${user//\"/\\\"}"
+  pass="${pass//\"/\\\"}"
+  printf 'user = "%s:%s"\n' "${user}" "${pass}" \
+    | curl -sS -K - -o /dev/null -w '%{http_code}' --connect-timeout 20 --max-time 60 "${DIST_DEV_URL}/" 2>/dev/null || true
+}
+
 check_svn_auth() {
+  local status
   if [ -n "${SVN_USERNAME}" ] && [ -n "${SVN_PASSWORD:-}" ]; then
-    SVN_MAY_PROMPT=false
-    ok svn-auth "credentials for ${SVN_USERNAME} from SVN_PASSWORD"
+    status="$(svn_password_status)"
+    case "${status}" in
+      2*)
+        SVN_MAY_PROMPT=false
+        ok svn-auth "dist.apache.org accepts the password given for ${SVN_USERNAME}" ;;
+      401)
+        fail svn-auth "dist.apache.org rejects the password given for ${SVN_USERNAME}" ;;
+      *)
+        SVN_MAY_PROMPT=false
+        warn svn-auth "password for ${SVN_USERNAME} given, but dist.apache.org could not verify it (HTTP ${status:-none})" ;;
+    esac
   elif svn_has_credentials; then
     SVN_MAY_PROMPT=false
     ok svn-auth "cached credentials for dist.apache.org"
@@ -841,7 +1188,7 @@ check_svn_auth() {
 
 check_jira() {
   local response code total keys
-  response="$(curl -sS -w '\n%{http_code}' -G "${JIRA_URL}/rest/api/2/search" \
+  response="$(curl -sS --connect-timeout 20 --max-time 60 -w '\n%{http_code}' -G "${JIRA_URL}/rest/api/2/search" \
       --data-urlencode "jql=project = UNOMI AND fixVersion = \"unomi-${RELEASE_VERSION}\" AND resolution = Unresolved" \
       --data-urlencode "fields=key" --data-urlencode "maxResults=20" 2>/dev/null || true)"
   code="$(printf '%s\n' "${response}" | sed -n '$p')"
@@ -852,8 +1199,12 @@ check_jira() {
     warn jira "could not query JIRA (HTTP ${code:-none})"
     return
   fi
-  total="$(printf '%s' "${response}" | sed -n 's/.*"total":\([0-9]*\).*/\1/p')"
-  if [ "${total:-0}" -gt 0 ]; then
+  total="$(printf '%s' "${response}" | sed -n 's/.*"total":\([0-9][0-9]*\).*/\1/p' | head -n 1)"
+  if [ -z "${total}" ]; then
+    warn jira "could not read the number of unresolved issues in JIRA's answer"
+    return
+  fi
+  if [ "${total}" -gt 0 ]; then
     keys="$(printf '%s' "${response}" | grep -o '"key":"UNOMI-[0-9]*"' | sed 's/"key":"\(.*\)"/\1/' | tr '\n' ' ')"
     fail jira "${total} unresolved issue(s) with Fix Version unomi-${RELEASE_VERSION}: ${keys}"
   else
@@ -867,8 +1218,12 @@ check_ci() {
     warn ci "gh is not installed, CI not checked"
     return
   fi
-  sha="$(git ls-remote --heads "${GITBOX_URL}" "refs/heads/${BRANCH}" | awk '{ print $1 }')"
-  if ! runs="$(gh api "repos/${GITHUB_REPO}/commits/${sha}/check-runs?per_page=100" \
+  sha="$(git ls-remote --heads "${GITBOX_URL}" "refs/heads/${BRANCH}" 2>/dev/null | awk '{ print $1 }' || true)"
+  if [ -z "${sha}" ]; then
+    warn ci "could not read ${BRANCH} on gitbox, CI not checked"
+    return
+  fi
+  if ! runs="$(gh api --paginate "repos/${GITHUB_REPO}/commits/${sha}/check-runs?per_page=100" \
       --jq '.check_runs[] | "\(.name)|\(.status)|\(.conclusion)"' 2>/dev/null)"; then
     warn ci "GitHub has no checks for ${sha:0:9} yet (mirror lag, or gh not logged in)"
     return
@@ -920,7 +1275,7 @@ run_checks() {
     if [ -f "${CHECKOUT}/pom.xml" ]; then PROBE="${CHECKOUT}"; fi
     names="version java docker disk git-push maven-settings gpg keys svn-auth published workdir"
   else
-    names="version branch java snapshots docker disk tag git-push published staged staging vote maven-settings gpg keys svn-auth jira ci workdir"
+    names="version branch java snapshots docker containers disk tag git-push published staged staging vote maven-settings gpg keys svn-auth jira ci workdir"
   fi
   for name in ${names}; do
     run_check "${name}"
@@ -1038,14 +1393,31 @@ restore_release_state() {
   done
 }
 
+# Prints the fingerprint of the primary key that made a valid signature.
+signature_key() {
+  gpg --status-fd 1 --verify "$1" "$2" 2>/dev/null | awk '$2 == "VALIDSIG" { print $NF }'
+}
+
 do_perform() {
-  if ! is_done perform-started; then mark_done perform-started; fi
+  local open
+  if is_done perform-started; then
+    # A second release:perform would upload to a second staging repository.
+    open="$(list_staging_repos | awk '$2 == "OPEN" { print $1 }')" || die "Could not list the Nexus staging repositories."
+    if [ -n "${open}" ]; then
+      die "The release:perform that stopped left open staging repository ${open//$'\n'/ }. Drop it in Nexus (or with: mvn -N ${NEXUS_PLUGIN}:rc-drop -DnexusUrl=${NEXUS_URL} -DserverId=${NEXUS_RELEASES_ID} -DstagingRepositoryId=ID), then continue with --resume."
+    fi
+  else
+    mark_done perform-started
+  fi
   run_in "${CHECKOUT}" "${MVN[@]}" release:perform -DskipITs=true -DskipTests=true \
     "-Drelease.arguments=${RELEASE_ARGUMENTS}" -P 'integration-tests,docker,!run-tests'
 }
 
 do_close() {
-  local repos open count code ready=false source_zip_url
+  local repos open count code ready=false source_zip_url state
+  if ! is_done perform && [ "${REPO_ID_OPTION}" != true ]; then
+    die "release:perform has not finished for ${RELEASE_VERSION}, so its staging repository may be incomplete. Run or resume the release first, or name the repository with --repo-id."
+  fi
   if [ -z "${REPO_ID}" ]; then
     echo "Looking for the open Unomi staging repository..."
     repos="$(list_staging_repos)"
@@ -1060,14 +1432,22 @@ do_close() {
     REPO_ID="${open}"
     save_params
   fi
-  echo "Closing staging repository ${REPO_ID}. This does not publish it."
-  nexus rc-close -DstagingRepositoryId="${REPO_ID}" \
-    -DstagingDescription="Apache Unomi ${RELEASE_VERSION}" -DstagingProgressTimeoutMinutes=30
+  mark_done close-started
+  state="$(list_staging_repos | awk -v r="${REPO_ID}" '$1 == r { print $2 }')" || die "Could not list the Nexus staging repositories."
+  if [ "${state}" = CLOSED ]; then
+    echo "${REPO_ID} is already closed."
+  elif [ "${state}" != OPEN ]; then
+    die "Staging repository ${REPO_ID} is ${state:-not listed}, not open."
+  else
+    echo "Closing staging repository ${REPO_ID}. This does not publish it."
+    nexus rc-close -DstagingRepositoryId="${REPO_ID}" \
+      -DstagingDescription="Apache Unomi ${RELEASE_VERSION}" -DstagingProgressTimeoutMinutes=30
+  fi
 
   source_zip_url="$(staging_url "${REPO_ID}")/unomi-root/${RELEASE_VERSION}/unomi-root-${RELEASE_VERSION}-source-release.zip"
   echo "Waiting until the closed repository can be downloaded..."
   for _ in $(seq 1 60); do
-    code="$(curl -sS -o /dev/null -w '%{http_code}' -I "${source_zip_url}" 2>/dev/null || true)"
+    code="$(curl -sS --connect-timeout 20 --max-time 60 -o /dev/null -w '%{http_code}' -I "${source_zip_url}" 2>/dev/null || true)"
     if [ "${code}" = "200" ]; then
       ready=true
       break
@@ -1079,9 +1459,16 @@ do_close() {
 }
 
 do_dist() {
-  local base dist_dir file built
+  local base dist_dir file built signer expected_signer=""
   [ -n "${REPO_ID}" ] || die "No staging repository id. Pass --repo-id."
-  if svn_path_exists "${DIST_DEV_URL}/${RELEASE_VERSION}"; then
+  # The vote files must come from a closed repository, which can no longer change.
+  [ "$(list_staging_repos | awk -v r="${REPO_ID}" '$1 == r { print $2 }')" = CLOSED ] \
+    || die "Staging repository ${REPO_ID} is not closed. Close it first: ${SCRIPT_NAME} close --version ${RELEASE_VERSION} --repo-id ${REPO_ID}"
+  if svn_path_exists_or_die "${DIST_DEV_URL}/${RELEASE_VERSION}"; then
+    if is_done dist-started; then
+      echo "${DIST_DEV_URL}/${RELEASE_VERSION} exists: the commit of the earlier run went through."
+      return 0
+    fi
     die "${DIST_DEV_URL}/${RELEASE_VERSION} already exists. If a previous run committed it, the vote files are in place; otherwise remove it with rollback."
   fi
   base="$(staging_url "${REPO_ID}")"
@@ -1094,12 +1481,25 @@ do_dist() {
   for file in "unomi-root/${RELEASE_VERSION}/unomi-root-${RELEASE_VERSION}-source-release.zip" \
               "unomi/${RELEASE_VERSION}/unomi-${RELEASE_VERSION}.tar.gz" \
               "unomi/${RELEASE_VERSION}/unomi-${RELEASE_VERSION}.zip"; do
-    curl -fsSL --retry 3 -O "${base}/${file}"
-    curl -fsSL --retry 3 -O "${base}/${file}.asc"
+    curl -fsSL --retry 3 --connect-timeout 20 --max-time 900 -O "${base}/${file}"
+    curl -fsSL --retry 3 --connect-timeout 20 --max-time 120 -O "${base}/${file}.asc"
     gpg --verify "$(basename "${file}").asc" "$(basename "${file}")"
+    signer="$(signature_key "$(basename "${file}").asc" "$(basename "${file}")")" || signer=""
+    [ -n "${signer}" ] || die "Could not read which key signed $(basename "${file}")."
+    if [ -n "${GPG_KEY}" ] && [ -z "${expected_signer}" ]; then
+      expected_signer="$(gpg --batch --with-colons --list-keys "${GPG_KEY}" 2>/dev/null | awk -F: '$1 == "fpr" { print $10; exit }')" || expected_signer=""
+      [ -n "${expected_signer}" ] || die "Could not find key ${GPG_KEY} in the gpg keyring to check the signatures against."
+    fi
+    # Without --gpg-key, the three files must at least be signed by one key.
+    expected_signer="${expected_signer:-${signer}}"
+    [ "${signer}" = "${expected_signer}" ] \
+      || die "$(basename "${file}") is signed by ${signer}, not by the release key ${expected_signer}."
   done
+  echo "All three packages are signed by ${expected_signer}."
   built="${CHECKOUT}/target/checkout/target/unomi-root-${RELEASE_VERSION}-source-release.zip"
-  if [ -f "${built}" ] && [ "$(shasum -a 512 < "${built}" | awk '{ print $1 }')" != \
+  if [ ! -f "${built}" ]; then
+    echo "WARNING: ${built} is not there, so the staged source release was not compared with the one release:perform built."
+  elif [ "$(shasum -a 512 < "${built}" | awk '{ print $1 }')" != \
        "$(shasum -a 512 < "unomi-root-${RELEASE_VERSION}-source-release.zip" | awk '{ print $1 }')" ]; then
     die "The staged source release differs from the one release:perform built in ${built}"
   fi
@@ -1116,6 +1516,7 @@ do_dist() {
   popd >/dev/null
 
   svn add --non-interactive "${dist_dir}/${RELEASE_VERSION}"
+  mark_done dist-started
   svn_write commit "${dist_dir}" -m "Apache Unomi ${RELEASE_VERSION} release candidate (for PMC voting)"
 }
 
@@ -1184,19 +1585,25 @@ act() {
     out "    ${C_DIM}$*${C_RESET}"
     return 0
   fi
+  steps_require_errexit "${description}"
+  ACT_STARTED=true
   printf '+ %s\n' "$*" >> "${RUN_LOG_DIR}/actions.log"
+  # Not under an if: set -e must stay on inside the action (see steps_require_errexit).
+  set +e
   if [ "${mode}" = terminal ] && [ "${NON_INTERACTIVE}" != true ]; then
     out "  ${C_CYAN}${S_RUN}${C_RESET} ${description}"
-    if "$@"; then status=0; else status=$?; fi
+    ( set -e; "$@" )
   else
-    if ( plain_mode; ERR_LEVEL=${BASH_SUBSHELL}; "$@" ) >> "${RUN_LOG_DIR}/actions.log" 2>&1 < /dev/null; then status=0; else status=$?; fi
+    ( set -e; plain_mode; ERR_LEVEL=${BASH_SUBSHELL}; "$@" ) >> "${RUN_LOG_DIR}/actions.log" 2>&1 < /dev/null
   fi
+  status=$?
+  set -e
   if [ "${status}" -eq 0 ]; then
     out "  ${C_GREEN}${S_OK}${C_RESET} ${description}"
     return 0
   fi
   err "  ${C_RED}${S_FAIL} ${description}${C_RESET}"
-  tail -n 15 "${RUN_LOG_DIR}/actions.log" | sed 's/^/    /' >&2
+  tail -n 15 "${RUN_LOG_DIR}/actions.log" | sed 's/^/    /' >&2 || true
   err ""
   err "  ${C_DIM}Full log:${C_RESET} $(pretty_path "${RUN_LOG_DIR}/actions.log")"
   die "Could not ${description}; the steps after it were not run. Fix the cause and run the same command again: it only undoes what is still there."
@@ -1213,19 +1620,23 @@ find_release_commits() {
   candidate="$(git -C "${clone}" log -n 1 --format=%H --fixed-strings \
     --grep="[maven-release-plugin] prepare release ${TAG}")"
   [ -n "${candidate}" ] || die "${BRANCH} is at ${version}, but no '[maven-release-plugin] prepare release ${TAG}' commit was found. Restore the version by hand."
-  if remote_tag_exists "${TAG}"; then
+  if remote_tag_exists_or_die "${TAG}"; then
     git -C "${clone}" fetch --quiet origin "refs/tags/${TAG}:refs/tags/${TAG}"
     [ "$(git -C "${clone}" rev-parse "${TAG}^{commit}")" = "${candidate}" ] \
       || die "${TAG} does not point to the latest prepare commit ${candidate}. Check the branch by hand."
   fi
   ROLLBACK_PREPARE="${candidate}"
   # The next-iteration commit is the child of the prepare commit, if prepare got that far.
-  while read -r candidate parent; do
+  local later
+  later="$(git -C "${clone}" rev-list --parents --ancestry-path "${ROLLBACK_PREPARE}..HEAD")" \
+    || die "Could not list the commits after ${ROLLBACK_PREPARE} on ${BRANCH}."
+  while read -r candidate parent _; do
+    [ -n "${candidate}" ] || continue
     subject="$(git -C "${clone}" log -1 --format=%s "${candidate}")"
     if [ "${parent}" = "${ROLLBACK_PREPARE}" ] && [ "${subject}" = "[maven-release-plugin] prepare for next development iteration" ]; then
       ROLLBACK_NEXT="${candidate}"
     fi
-  done < <(git -C "${clone}" rev-list --parents --ancestry-path "${ROLLBACK_PREPARE}..HEAD" | awk '{ print $1, $2 }')
+  done <<< "${later}"
 }
 
 # Shows the vote threads and enforces what each command needs: cancel needs a
@@ -1241,8 +1652,11 @@ check_vote_state() {
     if [ "${COMMAND}" = cancel ]; then
       die "Could not read the dev@ archive at lists.apache.org (needs curl and python3). Check the vote thread by hand, then use rollback --keep-tag."
     fi
-    out "  ${C_YELLOW}${S_WARN}${C_RESET} could not read the dev@ archive; make sure no vote for ${RELEASE_VERSION} is open"
-    return
+    if skipped vote; then
+      out "  ${C_YELLOW}${S_WARN}${C_RESET} could not read the dev@ archive; going on because of --skip-check vote"
+      return
+    fi
+    die "Could not read the dev@ archive at lists.apache.org, so an open vote cannot be ruled out. If you are sure no vote for ${RELEASE_VERSION} is open, add --skip-check vote." 
   fi
   while IFS=$'\t' read -r kind mid subject; do
     [ -n "${kind}" ] || continue
@@ -1315,9 +1729,20 @@ verify_release_state() {
   [ "${problems}" -eq 0 ]
 }
 
+# Moves the work directory aside, so that a new run starts clean.
+ARCHIVED_WORK_DIR=""
+archive_work_dir() {
+  ARCHIVED_WORK_DIR="${WORK_DIR}.$1-$(date +%Y%m%d-%H%M%S)"
+  mv "${WORK_DIR}" "${ARCHIVED_WORK_DIR}"
+  # This run's logs moved with it: keep writing to them there.
+  RUN_LOG_DIR="${ARCHIVED_WORK_DIR}${RUN_LOG_DIR#"${WORK_DIR}"}"
+  RUN_LOG="${ARCHIVED_WORK_DIR}${RUN_LOG#"${WORK_DIR}"}"
+  STEPS_LOG_DIR="${RUN_LOG_DIR}"
+}
+
 undo_candidate() {
   local repos repo state candidates="" clone tag_target n=1 renamed_tag="" revert_commits=()
-  local dist_exists=false tag_exists=false git_mode=captured svn_mode=captured tag_policy="${TAG_POLICY}"
+  local rc_target holds dist_exists=false tag_exists=false renamed_tag_exists=false git_mode=captured svn_mode=captured tag_policy="${TAG_POLICY}"
   local verb=rolled-back done_text="rolled back" method="" state_dir="" state_note="" next_version line changed
   state_dir="${WORK_DIR}/${RELEASE_STATE_DIR_NAME}"
   if [ -z "${tag_policy}" ]; then
@@ -1325,23 +1750,40 @@ undo_candidate() {
   fi
   if [ "${COMMAND}" = cancel ]; then verb=cancelled; done_text="cancelled"; fi
 
-  if svn_path_exists "${DIST_RELEASE_URL}/${RELEASE_VERSION}" \
-     || url_exists "${CENTRAL_URL}/org/apache/unomi/unomi-root/${RELEASE_VERSION}/unomi-root-${RELEASE_VERSION}.pom"; then
+  if svn_path_exists_or_die "${DIST_RELEASE_URL}/${RELEASE_VERSION}" \
+     || url_exists_or_die "${CENTRAL_URL}/org/apache/unomi/unomi-root/${RELEASE_VERSION}/unomi-root-${RELEASE_VERSION}.pom"; then
     die "${RELEASE_VERSION} is already released. A release cannot be rolled back; release a new version instead."
   fi
   check_vote_state
 
   section "What exists for ${RELEASE_VERSION}"
   if [ -n "${REPO_ID}" ]; then
-    candidates="${REPO_ID//,/ }"
-    out "  ${C_YELLOW}${S_WARN}${C_RESET} staging       ${candidates} ${C_DIM}(from --repo-id or the previous run)${C_RESET}"
+    # A repository an earlier undo already dropped is no longer listed.
+    repos="$(list_staging_repos)" || die "Could not list Nexus staging repositories."
+    for repo in ${REPO_ID//,/ }; do
+      if printf '%s\n' "${repos}" | awk -v r="${repo}" '$1 == r { found = 1 } END { exit !found }'; then
+        candidates="${candidates} ${repo}"
+        out "  ${C_YELLOW}${S_WARN}${C_RESET} staging       ${repo} ${C_DIM}(from --repo-id or the previous run)${C_RESET}"
+      else
+        out "  ${C_DIM}${S_DOT}${C_RESET} staging       ${C_DIM}${repo} no longer exists${C_RESET}"
+      fi
+    done
   else
     repos="$(list_staging_repos)" || die "Could not list Nexus staging repositories."
     while read -r repo state; do
       [ -n "${repo}" ] || continue
-      if [ "${state}" = "OPEN" ] || url_exists "$(staging_url "${repo}")/unomi-root/${RELEASE_VERSION}/unomi-root-${RELEASE_VERSION}.pom"; then
+      holds=0
+      url_state "$(staging_url "${repo}")/unomi-root/${RELEASE_VERSION}/unomi-root-${RELEASE_VERSION}.pom" || holds=$?
+      if [ "${holds}" -eq 0 ]; then
         candidates="${candidates} ${repo}"
         out "  ${C_YELLOW}${S_WARN}${C_RESET} staging       ${repo} ${C_DIM}(${state})${C_RESET}"
+      elif [ "${state}" = "OPEN" ]; then
+        # An open repository whose content shows no root pom of this version
+        # (or cannot be read) may be another release's, or a release:perform
+        # that stopped early: it is not guessed.
+        out "  ${C_YELLOW}${S_WARN}${C_RESET} staging       ${repo} ${C_DIM}(OPEN, no ${RELEASE_VERSION} root pom seen: left alone; pass --repo-id ${repo} to drop it)${C_RESET}"
+      elif [ "${holds}" -eq 2 ]; then
+        die "Could not tell whether staging repository ${repo} holds ${RELEASE_VERSION} (network or server error). Nothing more was done; try again, or pass --repo-id."
       fi
     done <<< "${repos}"
     if [ "$(wc -w <<< "${candidates}")" -gt 1 ]; then
@@ -1352,21 +1794,37 @@ undo_candidate() {
     fi
   fi
 
-  if svn_path_exists "${DIST_DEV_URL}/${RELEASE_VERSION}"; then
+  if svn_path_exists_or_die "${DIST_DEV_URL}/${RELEASE_VERSION}"; then
     dist_exists=true
     out "  ${C_YELLOW}${S_WARN}${C_RESET} dist/dev      ${DIST_DEV_URL}/${RELEASE_VERSION}"
   else
     out "  ${C_DIM}${S_DOT}${C_RESET} dist/dev      ${C_DIM}nothing staged${C_RESET}"
   fi
 
-  if remote_tag_exists "${TAG}"; then
+  if remote_tag_exists_or_die "${TAG}"; then
     tag_exists=true
     if [ "${tag_policy}" = delete ]; then
       out "  ${C_YELLOW}${S_WARN}${C_RESET} tag           ${TAG} ${S_ARROW} deleted"
     else
-      while remote_tag_exists "${TAG}-rc${n}"; do n=$((n + 1)); done
+      # An earlier, interrupted cancel may already have pushed TAG-rcN for
+      # this commit: reuse it rather than adding TAG-rc(N+1).
+      tag_target="$(remote_tag_commit "${TAG}")"
+      [ -n "${tag_target}" ] || die "Could not read where ${TAG} points on gitbox. Nothing more was done; try again."
+      while remote_tag_exists_or_die "${TAG}-rc${n}"; do
+        rc_target="$(remote_tag_commit "${TAG}-rc${n}")"
+        [ -n "${rc_target}" ] || die "Could not read where ${TAG}-rc${n} points on gitbox. Nothing more was done; try again."
+        if [ "${rc_target}" = "${tag_target}" ]; then
+          renamed_tag_exists=true
+          break
+        fi
+        n=$((n + 1))
+      done
       renamed_tag="${TAG}-rc${n}"
-      out "  ${C_YELLOW}${S_WARN}${C_RESET} tag           ${TAG} ${S_ARROW} renamed to ${renamed_tag}"
+      if [ "${renamed_tag_exists}" = true ]; then
+        out "  ${C_YELLOW}${S_WARN}${C_RESET} tag           ${TAG} ${S_ARROW} deleted; already kept as ${renamed_tag}"
+      else
+        out "  ${C_YELLOW}${S_WARN}${C_RESET} tag           ${TAG} ${S_ARROW} renamed to ${renamed_tag}"
+      fi
     fi
   else
     out "  ${C_DIM}${S_DOT}${C_RESET} tag           ${C_DIM}${TAG} does not exist${C_RESET}"
@@ -1408,6 +1866,10 @@ undo_candidate() {
   if [ -z "${candidates// /}" ] && [ "${dist_exists}" != true ] && [ "${tag_exists}" != true ] && [ ${#revert_commits[@]} -eq 0 ]; then
     out ""
     out "${C_GREEN}${S_OK}${C_RESET} Nothing to undo on Nexus, dist.apache.org or gitbox."
+    if [ "${DRY_RUN}" != true ] && [ -s "${STATE_FILE}" ]; then
+      archive_work_dir "${verb}"
+      out "  ${C_DIM}work directory${C_RESET}  moved to $(pretty_path "${ARCHIVED_WORK_DIR}")"
+    fi
     return
   fi
 
@@ -1431,14 +1893,25 @@ undo_candidate() {
       fi
       next_version="${next_version:-${NEXT_VERSION}}"
       note "regenerating the release:prepare state (a dry run, builds and pushes nothing)..."
-      if ! ( plain_mode; ERR_LEVEL=${BASH_SUBSHELL}; regenerate_release_state "${clone}" "${ROLLBACK_PREPARE}" "${next_version}" "${state_dir}" ) \
-          >> "${RUN_LOG_DIR}/actions.log" 2>&1 < /dev/null; then
-        tail -n 20 "${RUN_LOG_DIR}/actions.log" | sed 's/^/    /' >&2
+      local regen_status
+      steps_require_errexit "regenerate the release:prepare state"
+      set +e
+      ( set -e; plain_mode; ERR_LEVEL=${BASH_SUBSHELL}; regenerate_release_state "${clone}" "${ROLLBACK_PREPARE}" "${next_version}" "${state_dir}" ) \
+          >> "${RUN_LOG_DIR}/actions.log" 2>&1 < /dev/null
+      regen_status=$?
+      set -e
+      if [ "${regen_status}" -ne 0 ]; then
+        tail -n 20 "${RUN_LOG_DIR}/actions.log" | sed 's/^/    /' >&2 || true
         die "Could not regenerate the release:prepare state. Use --git-revert to revert the release commits with git instead."
       fi
     fi
-    if ! line="$(verify_release_state "${clone}" "${ROLLBACK_PREPARE}" "${state_dir}")"; then
-      printf '%s\n' "${line}" | sed 's/^/    /' >&2
+    local verify_status
+    set +e
+    line="$(set -e; verify_release_state "${clone}" "${ROLLBACK_PREPARE}" "${state_dir}")"
+    verify_status=$?
+    set -e
+    if [ "${verify_status}" -ne 0 ]; then
+      printf '%s\n' "${line}" | sed 's/^/    /' >&2 || true
       die "The release:prepare state does not match the release commit. Use --git-revert to revert the release commits with git instead."
     fi
     out "  ${C_GREEN}${S_OK}${C_RESET} state         $(pretty_path "${state_dir}") matches the poms before ${ROLLBACK_PREPARE:0:9}"
@@ -1481,7 +1954,7 @@ undo_candidate() {
   if [ "${tag_exists}" = true ]; then
     git -C "${clone}" fetch --quiet origin "refs/tags/${TAG}:refs/tags/${TAG}"
     tag_target="$(git -C "${clone}" rev-parse "${TAG}^{commit}")"
-    if [ -n "${renamed_tag}" ]; then
+    if [ -n "${renamed_tag}" ] && [ "${renamed_tag_exists}" != true ]; then
       act "keep the candidate's commit as tag ${renamed_tag}" "${git_mode}" \
         git -C "${clone}" push origin "${tag_target}:refs/tags/${renamed_tag}"
     fi
@@ -1499,7 +1972,7 @@ undo_candidate() {
         || die "After release:rollback, ${BRANCH} is not at ${RELEASE_VERSION}-SNAPSHOT. Check ${BRANCH} by hand."
       [ "$(git ls-remote --heads "${GITBOX_URL}" "refs/heads/${BRANCH}" | awk '{ print $1 }')" = "$(git -C "${clone}" rev-parse HEAD)" ] \
         || die "release:rollback did not push ${BRANCH} to gitbox. Check ${BRANCH} by hand."
-      ! remote_tag_exists "${TAG}" || die "release:rollback left ${TAG} on gitbox. Delete it by hand."
+      if remote_tag_exists_or_die "${TAG}"; then die "release:rollback left ${TAG} on gitbox. Delete it by hand."; fi
     fi
   elif [ "${method}" = git-revert ]; then
     act "revert the release commits (nothing is pushed if they do not revert cleanly)" captured \
@@ -1520,12 +1993,8 @@ undo_candidate() {
   fi
   local archived=""
   if [ -d "${WORK_DIR}" ]; then
-    archived="${WORK_DIR}.${verb}-$(date +%Y%m%d-%H%M%S)"
-    mv "${WORK_DIR}" "${archived}"
-    # This run's logs moved with it: keep writing to them there.
-    RUN_LOG_DIR="${archived}${RUN_LOG_DIR#"${WORK_DIR}"}"
-    RUN_LOG="${archived}${RUN_LOG#"${WORK_DIR}"}"
-    STEPS_LOG_DIR="${RUN_LOG_DIR}"
+    archive_work_dir "${verb}"
+    archived="${ARCHIVED_WORK_DIR}"
   fi
   out "${C_GREEN}${S_OK}${C_RESET} ${C_BOLD}Release candidate ${RELEASE_VERSION} ${done_text}${C_RESET}"
   if [ -n "${archived}" ]; then
@@ -1551,7 +2020,20 @@ if [ "${NON_INTERACTIVE}" != true ] && [ -t 0 ]; then
 fi
 NEXUS_DIR="$(make_tmp_dir)"
 
-load_params
+# A sleeping laptop stalls the build and drops the uploads. macOS: stay awake
+# for as long as this script runs.
+case "${COMMAND}" in
+  run|stage-1|close|stage-2|rollback|cancel)
+    if command -v caffeinate >/dev/null 2>&1; then
+      caffeinate -i -w $$ > /dev/null 2>&1 < /dev/null &
+    fi ;;
+esac
+
+# --fresh starts over: the run it archives does not supply the branch, next
+# version or key that are not given now.
+if [ "${FRESH}" != true ] || { [ "${COMMAND}" != run ] && [ "${COMMAND}" != stage-1 ]; }; then
+  load_params
+fi
 BRANCH="${BRANCH:-master}"
 NEXT_VERSION="${NEXT_VERSION:-$(default_next_version)}"
 
@@ -1564,6 +2046,7 @@ case "${COMMAND}" in
     out "${C_GREEN}${S_OK}${C_RESET} ${C_BOLD}Ready to release ${RELEASE_VERSION}${C_RESET}"
     ;;
   run|stage-1)
+    guard_work_dir
     prepare_work_dir
     start_run_log
     detect_machine
@@ -1595,6 +2078,7 @@ case "${COMMAND}" in
     fi
     ;;
   close|stage-2)
+    guard_work_dir
     mkdir -p "${WORK_DIR}/logs"
     start_run_log
     detect_machine
@@ -1615,6 +2099,7 @@ case "${COMMAND}" in
     fi
     ;;
   rollback|cancel)
+    guard_work_dir
     mkdir -p "${WORK_DIR}/logs"
     start_run_log
     banner

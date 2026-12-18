@@ -110,10 +110,12 @@ detect_machine() {
   fi
 }
 
-# Steps finished after an earlier failed attempt are recorded as "resumed" and
-# left out of estimates: they only did part of the work. Never fails the caller.
+# Only "full" times feed the estimates. Steps finished after an earlier failed
+# attempt are recorded as "resumed": they only did part of the work. Steps that
+# ran attached to the terminal because they may ask for a password are recorded
+# as "prompted": their time includes waiting for the answer. Never fails the caller.
 record_time() {
-  local name="$1" seconds="$2" kind=full
+  local name="$1" seconds="$2" kind="${3:-full}"
   [ -n "${STEPS_STATS_FILE}" ] || return 0
   if is_done "${name}-failed"; then kind=resumed; fi
   if [ -z "${MACHINE_ID}" ]; then detect_machine; fi
@@ -192,6 +194,7 @@ RUN_START_SECONDS=${SECONDS}
 CURRENT_STEP=""
 CURRENT_STEP_START=0
 STEP_PID=""
+STEP_REPORTED=false
 STEP_LOG=""
 SUMMARY=()
 
@@ -265,23 +268,29 @@ progress_text() {
 # What the step is doing now, from the end of its log: the Maven module being
 # built when there is one, otherwise the last line written.
 step_detail() {
-  local log="$1" line
+  local log="$1" line=""
   [ -s "${log}" ] || return 0
-  line="$(tail -c 65536 "${log}" 2>/dev/null | tr -d '\r' \
-    | sed -n -E 's/.*Building (.+[^ ]) +\[([0-9]+\/[0-9]+)\].*/\2 \1/p' | tail -n 1 \
-    | sed -E 's/ [0-9][0-9.]*(-SNAPSHOT)?$//; s/Apache Unomi :: //g')"
+  # Logs hold arbitrary bytes: under a UTF-8 locale BSD tr and sed stop with
+  # "Illegal byte sequence", so they run in the C locale. This only feeds the
+  # progress line, so it must never fail the caller.
+  line="$(tail -c 65536 "${log}" 2>/dev/null | LC_ALL=C tr -d '\r' \
+    | LC_ALL=C sed -n -E 's/.*Building (.+[^ ]) +\[([0-9]+\/[0-9]+)\].*/\2 \1/p' | tail -n 1 \
+    | LC_ALL=C sed -E 's/ [0-9][0-9.]*(-SNAPSHOT)?$//; s/Apache Unomi :: //g')" || line=""
   if [ -n "${line}" ]; then
     printf '%s [%s]' "${line#* }" "${line%% *}"
   else
     # shellcheck disable=SC2016 # $ is sed's last-line address
-    tail -c 4096 "${log}" 2>/dev/null | tr -d '\r' | sed -n '/[^[:space:]]/h; ${x;p;}' \
-      | sed -E 's/^\[(INFO|WARNING)\] //; s/^\+ \(in [^)]*\) //'
+    tail -c 4096 "${log}" 2>/dev/null | LC_ALL=C tr -d '\r' | LC_ALL=C sed -n '/[^[:space:]]/h; ${x;p;}' \
+      | LC_ALL=C sed -E 's/^\[(INFO|WARNING)\] //; s/^\+ \(in [^)]*\) //' || true
   fi
+  return 0
 }
 
 draw_progress() {
   local num="$1" name="$2" text="$3" detail="$4" frame="$5" width line
   width="$(tput cols 2>/dev/null || echo 100)"
+  case "${width}" in ''|*[!0-9]*) width=100 ;; esac
+  if [ "${width}" -lt 20 ]; then width=100; fi
   line="$(printf '[%d/%d] %-16s %s' "${num}" "${#PLAN_NAMES[@]}" "${name}" "${text}")"
   if [ -n "${detail}" ]; then line="${line} ${S_DOT} ${detail}"; fi
   line="${line:0:$((width - 5))}"
@@ -294,15 +303,16 @@ watch_step() {
   while kill -0 "${STEP_PID}" 2>/dev/null; do
     elapsed=$((SECONDS - CURRENT_STEP_START))
     if [ "${IS_TTY}" = true ]; then
-      if [ $((frame % 5)) -eq 0 ]; then text="$(progress_text "${index}" "${elapsed}")"; fi
-      if [ $((frame % 10)) -eq 0 ]; then detail="$(step_detail "${STEP_LOG}")"; fi
-      draw_progress "${num}" "${name}" "${text}" "${detail}" "${frame}"
+      # The progress line is cosmetic: nothing in it may stop the release.
+      if [ $((frame % 5)) -eq 0 ]; then text="$(progress_text "${index}" "${elapsed}")" || text=""; fi
+      if [ $((frame % 10)) -eq 0 ]; then detail="$(step_detail "${STEP_LOG}")" || detail=""; fi
+      draw_progress "${num}" "${name}" "${text}" "${detail}" "${frame}" || true
       frame=$((frame + 1))
       sleep 0.2
     else
       if [ $((SECONDS - beat)) -ge "${STEPS_HEARTBEAT}" ]; then
         beat=${SECONDS}
-        out "    ${S_DOT} ${name} $(progress_text "${index}" "${elapsed}") ${S_DOT} $(step_detail "${STEP_LOG}")"
+        out "    ${S_DOT} ${name} $(progress_text "${index}" "${elapsed}" || true) ${S_DOT} $(step_detail "${STEP_LOG}" || true)" || true
       fi
       sleep 1
     fi
@@ -321,16 +331,59 @@ kill_tree() {
   kill -TERM "$1" 2>/dev/null || true
 }
 
+# Stops the running step and everything it started, and waits for it, so no
+# build keeps running after the script is gone. Safe to call more than once.
 steps_kill_running() {
-  if [ -n "${STEP_PID}" ]; then
-    kill_tree "${STEP_PID}"
+  local pid="${STEP_PID:-}" tries=0
+  [ -n "${pid}" ] || return 0
+  kill_tree "${pid}"
+  while kill -0 "${pid}" 2>/dev/null && [ "${tries}" -lt 30 ]; do
+    sleep 0.5
+    tries=$((tries + 1))
+  done
+  if kill -0 "${pid}" 2>/dev/null; then
+    kill_tree_hard "${pid}"
+  fi
+  wait "${pid}" 2>/dev/null || true
+  STEP_PID=""
+  return 0
+}
+
+kill_tree_hard() {
+  local child
+  for child in $(pgrep -P "$1" 2>/dev/null || true); do
+    kill_tree_hard "${child}"
+  done
+  kill -KILL "$1" 2>/dev/null || true
+}
+
+# For an exit that did not go through step's own failure report (an error in
+# the main shell, a signal): stops the step and records it as failed.
+# Succeeds when there was such a step, so the caller can report it.
+steps_abort() {
+  steps_kill_running
+  if [ -n "${CURRENT_STEP:-}" ] && [ "${STEP_REPORTED}" != true ]; then
+    mark_done "${CURRENT_STEP}-failed" || true
+    STEP_REPORTED=true
+    return 0
+  fi
+  return 1
+}
+
+# Bash turns set -e off for everything run under an if, a while, ! or before
+# && or ||, even in subshells that set it again. A step started from there
+# would ignore its own failures, so refuse to run it.
+steps_require_errexit() {
+  if [ "$(set -e; false; echo ignored)" = ignored ]; then
+    err "Internal error: $1 was started where set -e does not apply (under an if or ||)."
+    exit 70
   fi
 }
 
 # Runs one planned step: quietly with a progress line, or in the foreground
 # when steps_foreground says so or STEPS_VERBOSE is true. Exits on failure.
 step() {
-  local name="$1" index num est status took fn
+  local name="$1" index num est status took fn kind
   index="$(plan_index "${name}")"
   num=$((index + 1))
   if is_done "${name}"; then
@@ -341,17 +394,23 @@ step() {
   fn="${STEPS_FN_PREFIX}${name//-/_}"
   est="${PLAN_SECS[$index]}"
   STEP_LOG="${STEPS_LOG_DIR}/$(printf '%02d' "${num}")-${name}.log"
+  steps_require_errexit "${name}"
   CURRENT_STEP="${name}"
   CURRENT_STEP_START=${SECONDS}
-  if [ "${STEPS_VERBOSE}" = true ] || steps_foreground "${name}"; then
+  STEP_REPORTED=false
+  kind=full
+  if steps_foreground "${name}"; then kind=prompted; fi
+  if [ "${STEPS_VERBOSE}" = true ] || [ "${kind}" = prompted ]; then
     out "  ${C_CYAN}${S_RUN}${C_RESET} $(printf '[%d/%d] %-16s' "${num}" "${#PLAN_NAMES[@]}" "${name}") ${C_DIM}$(progress_text "${index}" 0)${C_RESET}"
-    if ( plain_mode; ERR_LEVEL=${BASH_SUBSHELL}; "${fn}" ) 2>&1 | tee -a "${STEP_LOG}"; then
-      status=0
-    else
-      status=$?
-    fi
+    # Neither in an if nor before || : there set -e is off inside the step,
+    # and a failed command in the middle of it would go unnoticed.
+    set +e
+    ( ( set -e; plain_mode; ERR_LEVEL=${BASH_SUBSHELL}; "${fn}" ); echo $? > "${STEP_LOG}.status" ) 2>&1 | tee -a "${STEP_LOG}"
+    set -e
+    status="$(cat "${STEP_LOG}.status" 2>/dev/null || echo 1)"
+    rm -f "${STEP_LOG}.status"
   else
-    ( plain_mode; ERR_LEVEL=${BASH_SUBSHELL}; "${fn}" ) >> "${STEP_LOG}" 2>&1 < /dev/null &
+    ( set -e; plain_mode; ERR_LEVEL=${BASH_SUBSHELL}; "${fn}" ) >> "${STEP_LOG}" 2>&1 < /dev/null &
     STEP_PID=$!
     watch_step "${num}" "${name}" "${index}"
     if wait "${STEP_PID}"; then status=0; else status=$?; fi
@@ -360,11 +419,12 @@ step() {
   took=$((SECONDS - CURRENT_STEP_START))
 
   if [ "${status}" -ne 0 ]; then
+    STEP_REPORTED=true
     mark_done "${name}-failed"
     err "  ${C_RED}${S_FAIL} [${num}/${#PLAN_NAMES[@]}] $(printf '%-16s' "${name}") failed after $(fmt_dur "${took}")${C_RESET}"
     if [ "${STEPS_VERBOSE}" != true ]; then
       err ""
-      tail -n 25 "${STEP_LOG}" | sed 's/^/    /' >&2
+      tail -n 25 "${STEP_LOG}" | LC_ALL=C command sed 's/^/    /' >&2 || true
     fi
     err ""
     err "  ${C_DIM}Full log:${C_RESET} $(pretty_path "${STEP_LOG}")"
@@ -372,13 +432,14 @@ step() {
     exit "${status}"
   fi
 
-  record_time "${name}" "${took}"
+  # Recorded first: whatever happens next, a resumed run must not repeat it.
   mark_done "${name}"
+  CURRENT_STEP=""
+  record_time "${name}" "${took}" "${kind}" || true
   PLAN_DONE[index]=1
   SUMMARY+=("${name}|${took}|${est}")
   steps_after_step "${name}"
   out "  ${C_GREEN}${S_OK}${C_RESET} $(printf '[%d/%d] %-16s' "${num}" "${#PLAN_NAMES[@]}" "${name}") $(printf '%-8s' "$(fmt_dur "${took}")") ${C_DIM}estimate $(fmt_est "${est}")${C_RESET}"
-  CURRENT_STEP=""
 }
 
 run_plan() {
