@@ -121,7 +121,7 @@
         <antlr.version>3.5.3</antlr.version>
         <antlr4.version>4.7.1</antlr4.version>
         <stringtemplate.version>4.0.2</stringtemplate.version>
-        <java-dataloader.version>2.2.0</java-dataloader.version>
+        <java-dataloader.version>6.0.0</java-dataloader.version>
         <reactive-stream.version>1.0.2</reactive-stream.version>
         <yauaa.version>8.3.0</yauaa.version>
         <bayeux-api.version>4.0.9</bayeux-api.version>
