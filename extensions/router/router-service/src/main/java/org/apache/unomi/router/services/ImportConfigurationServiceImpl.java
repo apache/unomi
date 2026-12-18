@@ -79,12 +79,12 @@ public class ImportConfigurationServiceImpl implements ImportExportConfiguration
         } else if (!context.isSystem() && !context.getTenantId().equals(importConfiguration.getTenantId())) {
             throw new SecurityException("Cannot save configuration for different tenant");
         }
+        persistenceService.save(importConfiguration);
         if (updateRunningRoute) {
             String tenantId = importConfiguration.getTenantId();
             camelConfigsToRefresh.computeIfAbsent(tenantId, k -> new ConcurrentHashMap<>())
                     .put(importConfiguration.getItemId(), RouterConstants.CONFIG_CAMEL_REFRESH.UPDATED);
         }
-        persistenceService.save(importConfiguration);
         return persistenceService.load(importConfiguration.getItemId(), ImportConfiguration.class);
     }
 
