@@ -1538,6 +1538,10 @@ public class ElasticSearchPersistenceServiceImpl implements PersistenceService, 
                     } else {
                         internalCreateIndex(index, mappings.get(itemType));
                     }
+                } else if (isItemTypeRollingOver(itemType) && !rolloverTemplateExists(itemType)) {
+                    // The migration creates the first rollover index without this template, and the indices
+                    // that a rollover creates later take their mappings and their settings from it.
+                    internalCreateRolloverTemplate(itemType);
                 }
                 return !indexExists.value();
             }
@@ -1569,7 +1573,7 @@ public class ElasticSearchPersistenceServiceImpl implements PersistenceService, 
         }
 
         String rolloverAlias = buildRolloverAlias(itemName);
-        String templateName = rolloverAlias + "-rollover-template";
+        String templateName = buildRolloverTemplateName(itemName);
         IndexSettingsAnalysis analysis = buildAnalysis();
         IndexSettings indexSettings = buildIndexSettings(rolloverAlias, analysis);
         IndexTemplateMapping templateMapping = buildTemplateMapping(itemName, indexSettings);
@@ -1610,6 +1614,15 @@ public class ElasticSearchPersistenceServiceImpl implements PersistenceService, 
 
     private String buildRolloverAlias(String itemName) {
         return indexPrefix + "-" + itemName;
+    }
+
+    private String buildRolloverTemplateName(String itemName) {
+        return buildRolloverAlias(itemName) + "-rollover-template";
+    }
+
+    private boolean rolloverTemplateExists(String itemName) throws IOException {
+        return esClient.indices().existsIndexTemplate(
+                ExistsIndexTemplateRequest.of(builder -> builder.name(buildRolloverTemplateName(itemName)))).value();
     }
 
     private IndexSettingsAnalysis buildAnalysis() {
