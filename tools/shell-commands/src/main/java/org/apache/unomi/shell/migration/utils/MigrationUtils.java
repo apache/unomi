@@ -425,6 +425,50 @@ public class MigrationUtils {
         return response.optLong("updated", 0L);
     }
 
+    /**
+     * Lists the differences between the mapping of an index and the mapping that Unomi ships for its item type.
+     * An index that a rollover created without the rollover template has the default dynamic mapping of
+     * Elasticsearch: it has none of the dynamic templates of Unomi, and some of its fields have another type.
+     * A field that the index does not map is not a difference, because no document of the index has it.
+     *
+     * @param indexMappings    the {@code mappings} object of the index, as {@code GET /{index}/_mapping} returns it
+     * @param expectedMappings the mapping file that Unomi ships for the item type
+     * @return one line for each difference, empty when the index has the mapping of Unomi
+     */
+    public static List<String> findMappingDifferences(String indexMappings, String expectedMappings) {
+        JSONObject actual = new JSONObject(indexMappings);
+        JSONObject expected = new JSONObject(expectedMappings);
+        List<String> differences = new ArrayList<>();
+        JSONArray expectedTemplates = expected.optJSONArray("dynamic_templates");
+        JSONArray actualTemplates = actual.optJSONArray("dynamic_templates");
+        if (expectedTemplates != null && !expectedTemplates.isEmpty()
+                && (actualTemplates == null || actualTemplates.length() < expectedTemplates.length())) {
+            differences.add("dynamic_templates: missing");
+        }
+        compareFieldTypes("", expected.optJSONObject("properties"), actual.optJSONObject("properties"), differences);
+        return differences;
+    }
+
+    private static void compareFieldTypes(String path, JSONObject expectedProperties, JSONObject actualProperties, List<String> differences) {
+        if (expectedProperties == null || actualProperties == null) {
+            return;
+        }
+        for (String field : new TreeSet<>(expectedProperties.keySet())) {
+            JSONObject expectedField = expectedProperties.optJSONObject(field);
+            JSONObject actualField = actualProperties.optJSONObject(field);
+            if (expectedField == null || actualField == null) {
+                continue;
+            }
+            String expectedType = expectedField.optString("type", "object");
+            String actualType = actualField.optString("type", "object");
+            if (!expectedType.equals(actualType)) {
+                differences.add(path + field + ": " + actualType + " instead of " + expectedType);
+            } else {
+                compareFieldTypes(path + field + ".", expectedField.optJSONObject("properties"), actualField.optJSONObject("properties"), differences);
+            }
+        }
+    }
+
     public static String buildIndexCreationRequest(String baseIndexSettings, String mapping, MigrationContext context, boolean isMonthlyIndex) throws IOException {
         String settings = baseIndexSettings
                 .replace("#numberOfShards", context.getConfigString(isMonthlyIndex ? MONTHLY_NUMBER_OF_SHARDS : NUMBER_OF_SHARDS))

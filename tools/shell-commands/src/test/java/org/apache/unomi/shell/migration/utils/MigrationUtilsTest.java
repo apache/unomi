@@ -409,4 +409,36 @@ public class MigrationUtilsTest {
         assertEquals("conditionType", should.getJSONObject(0).getJSONObject("term").getString("itemType.keyword"));
         assertEquals("conditiontype", should.getJSONObject(1).getJSONObject("term").getString("itemType"));
     }
+
+    private static final String UNOMI_EVENT_MAPPING = "{\"dynamic_templates\":[{\"all\":{\"match\":\"*\",\"match_mapping_type\":\"string\","
+            + "\"mapping\":{\"type\":\"text\",\"analyzer\":\"folding\"}}}],"
+            + "\"properties\":{\"flattenedProperties\":{\"type\":\"flattened\"},\"timeStamp\":{\"type\":\"date\"},"
+            + "\"source\":{\"properties\":{\"itemId\":{\"type\":\"keyword\"}}}}}";
+
+    @Test
+    public void testFindMappingDifferencesAcceptsTheMappingOfUnomi() {
+        String indexMapping = "{\"dynamic_templates\":[{\"all\":{\"match\":\"*\",\"match_mapping_type\":\"string\","
+                + "\"mapping\":{\"type\":\"text\",\"analyzer\":\"folding\"}}}],"
+                + "\"properties\":{\"flattenedProperties\":{\"type\":\"flattened\"},\"timeStamp\":{\"type\":\"date\"},"
+                + "\"source\":{\"properties\":{\"itemId\":{\"type\":\"keyword\"}}},\"scope\":{\"type\":\"text\"}}}";
+
+        assertTrue(MigrationUtils.findMappingDifferences(indexMapping, UNOMI_EVENT_MAPPING).isEmpty());
+    }
+
+    @Test
+    public void testFindMappingDifferencesIgnoresAFieldThatTheIndexDoesNotMap() {
+        String indexMapping = "{\"dynamic_templates\":[{\"all\":{}}],\"properties\":{\"timeStamp\":{\"type\":\"date\"}}}";
+
+        assertTrue(MigrationUtils.findMappingDifferences(indexMapping, UNOMI_EVENT_MAPPING).isEmpty());
+    }
+
+    @Test
+    public void testFindMappingDifferencesReportsTheDefaultDynamicMapping() {
+        String indexMapping = "{\"properties\":{\"flattenedProperties\":{\"properties\":{\"pageInfo\":{\"type\":\"text\"}}},"
+                + "\"timeStamp\":{\"type\":\"date\"},"
+                + "\"source\":{\"properties\":{\"itemId\":{\"type\":\"text\"}}}}}";
+
+        assertEquals(Arrays.asList("dynamic_templates: missing", "flattenedProperties: object instead of flattened",
+                "source.itemId: text instead of keyword"), MigrationUtils.findMappingDifferences(indexMapping, UNOMI_EVENT_MAPPING));
+    }
 }
