@@ -38,6 +38,11 @@ public class Migrate16xToCurrentVersionIT extends BaseIT {
     private Set<String[]> initialScopes = new HashSet<>();
 
     private static final String SCOPE_NOT_EXIST = "SCOPE_NOT_EXIST";
+    private static final String ES_URL = "http://localhost:9400";
+    private static final String REPAIR_MIGRATION_COMMAND = "unomi:migrate 3.1.1 true";
+    private static final String REPAIR_EVENT_ID = "unomi-1095-repaired-event";
+
+    private static String unmanagedEventWriteIndex;
     private static final List<String> oldSystemItemsIndices = Arrays.asList("context-actiontype", "context-campaign", "context-campaignevent", "context-goal",
             "context-userlist", "context-propertytype", "context-scope", "context-conditiontype", "context-rule", "context-scoring", "context-segment", "context-groovyaction", "context-topic",
             "context-patch", "context-jsonschema", "context-importconfig", "context-exportconfig", "context-rulestats");
@@ -72,6 +77,14 @@ public class Migrate16xToCurrentVersionIT extends BaseIT {
         System.out.println("Migration command output results:");
         System.out.println(commandResults);
 
+        try (CloseableHttpClient repairHttpClient = HttpUtils.initHttpClient(true, null)) {
+            checkRepairOfRolloverIndex(repairHttpClient);
+            // Unomi must roll this index over when it starts, see checkUnmanagedWriteIndexRolledOver
+            unmanagedEventWriteIndex = rollOverWithoutTemplate(repairHttpClient, "context-event");
+        } catch (Exception e) {
+            throw new RuntimeException("Error during the repair of a rollover index", e);
+        }
+
         // Call super for starting Unomi and wait for the complete startup
         super.waitForStartup();
     }
@@ -94,6 +107,7 @@ public class Migrate16xToCurrentVersionIT extends BaseIT {
         checkFormEventRestructured();
         checkViewEventRestructured();
         checkEventTypesNotPersistedAnymore();
+        checkUnmanagedWriteIndexRolledOver();
         checkForMappingUpdates();
         checkEventSessionRollover2_2_0();
         checkIndexReductions2_2_0();
@@ -356,6 +370,85 @@ public class Migrate16xToCurrentVersionIT extends BaseIT {
         Assert.assertTrue("The index " + newIndex + " must have the Unomi mapping of " + itemType, mapping.contains(expectedMapping));
         String settings = HttpUtils.executeGetRequest(httpClient, "http://localhost:9400/" + newIndex + "/_settings", null);
         Assert.assertTrue("The index " + newIndex + " must have the rollover alias " + alias, settings.contains("\"rollover_alias\":\"" + alias + "\""));
+    }
+
+    /**
+     * A rollover without the rollover template creates an index with the default mapping of the search engine and
+     * without lifecycle settings. The 3.1.2 migration step must reindex that index with the mapping of Unomi, attach
+     * it to the rollover policy and keep it as the write index of the alias.
+     */
+    private void checkRepairOfRolloverIndex(CloseableHttpClient client) throws IOException {
+        String alias = "context-event";
+        String brokenIndex = rollOverWithoutTemplate(client, alias);
+        HttpUtils.executePutRequest(client, ES_URL + "/" + brokenIndex + "/_doc/" + REPAIR_EVENT_ID + "?refresh=true",
+                "{\"itemId\":\"" + REPAIR_EVENT_ID + "\",\"itemType\":\"event\",\"eventType\":\"unomi-1095\",\"scope\":\"Site-\\u00C9\","
+                        + "\"flattenedProperties\":{\"pageInfo\":\"value\"}}", null);
+        Assert.assertEquals("Before the repair, a term query on the scope must not find the event of " + brokenIndex,
+                0, countScope(client, brokenIndex, "site-e"));
+
+        String commandResults = executeCommand(REPAIR_MIGRATION_COMMAND, 900000L, true);
+        System.out.println("Repair migration command output results:");
+        System.out.println(commandResults);
+
+        String mapping = HttpUtils.executeGetRequest(client, ES_URL + "/" + brokenIndex + "/_mapping", null);
+        Assert.assertTrue("The repaired index " + brokenIndex + " must have the Unomi mapping of event",
+                mapping.contains("\"flattenedProperties\":{\"type\":\"flattened\"}"));
+        String settings = HttpUtils.executeGetRequest(client, ES_URL + "/" + brokenIndex + "/_settings", null);
+        Assert.assertTrue("The repaired index " + brokenIndex + " must have the rollover alias " + alias,
+                settings.contains("\"rollover_alias\":\"" + alias + "\""));
+        Assert.assertEquals("The repaired index must stay the write index of " + alias, brokenIndex, getWriteIndex(client, alias));
+        Assert.assertEquals("After the repair, a term query on the scope must find the event of " + brokenIndex,
+                1, countScope(client, brokenIndex, "site-e"));
+
+        HttpUtils.executeDeleteRequest(client, ES_URL + "/" + brokenIndex + "/_doc/" + REPAIR_EVENT_ID + "?refresh=true", null);
+    }
+
+    /**
+     * Unomi must roll an alias over when it starts, if the write index of the alias has no lifecycle settings.
+     */
+    private void checkUnmanagedWriteIndexRolledOver() throws IOException {
+        String alias = "context-event";
+        String writeIndex = getWriteIndex(httpClient, alias);
+        Assert.assertNotEquals("Unomi must roll " + alias + " over when its write index has no lifecycle settings",
+                unmanagedEventWriteIndex, writeIndex);
+        String settings = HttpUtils.executeGetRequest(httpClient, ES_URL + "/" + writeIndex + "/_settings", null);
+        Assert.assertTrue("The index " + writeIndex + " must have the rollover alias " + alias,
+                settings.contains("\"rollover_alias\":\"" + alias + "\""));
+
+        // The index without the Unomi mapping received no event after the rollover: remove it for the mapping checks
+        Assert.assertEquals(0, countItems(httpClient, unmanagedEventWriteIndex, "{\"query\":{\"match_all\":{}}}"));
+        HttpUtils.executeDeleteRequest(httpClient, ES_URL + "/" + unmanagedEventWriteIndex, null);
+    }
+
+    private String rollOverWithoutTemplate(CloseableHttpClient client, String alias) throws IOException {
+        String templateName = alias + "-rollover-template";
+        if (HttpUtils.executeGetRequest(client, ES_URL + "/_index_template", null).contains("\"name\":\"" + templateName + "\"")) {
+            HttpUtils.executeDeleteRequest(client, ES_URL + "/_index_template/" + templateName, null);
+        }
+        JsonNode rollover = objectMapper.readTree(HttpUtils.executePostRequest(client, ES_URL + "/" + alias + "/_rollover", "{}", null));
+        Assert.assertTrue("The rollover of " + alias + " must create a new index", rollover.path("rolled_over").asBoolean());
+        String newIndex = rollover.path("new_index").asText();
+        // The test cluster has one node: without replicas the cluster stays green, which Unomi waits for at startup
+        HttpUtils.executePutRequest(client, ES_URL + "/" + newIndex + "/_settings", "{\"index\":{\"number_of_replicas\":0}}", null);
+        return newIndex;
+    }
+
+    private String getWriteIndex(CloseableHttpClient client, String alias) throws IOException {
+        JsonNode indices = objectMapper.readTree(HttpUtils.executeGetRequest(client, ES_URL + "/_alias/" + alias, null));
+        Iterator<Map.Entry<String, JsonNode>> fields = indices.fields();
+        while (fields.hasNext()) {
+            Map.Entry<String, JsonNode> index = fields.next();
+            if (indices.size() == 1 || index.getValue().path("aliases").path(alias).path("is_write_index").asBoolean()) {
+                return index.getKey();
+            }
+        }
+        return null;
+    }
+
+    private int countScope(CloseableHttpClient client, String index, String scope) throws IOException {
+        JsonNode count = objectMapper.readTree(HttpUtils.executePostRequest(client, ES_URL + "/" + index + "/_count",
+                "{\"query\":{\"term\":{\"scope\":\"" + scope + "\"}}}", null));
+        return count.get("count").asInt();
     }
 
     private void countNumberOfSessionIndices() {
