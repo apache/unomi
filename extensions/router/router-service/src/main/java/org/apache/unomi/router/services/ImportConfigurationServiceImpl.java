@@ -61,10 +61,10 @@ public class ImportConfigurationServiceImpl implements ImportExportConfiguration
         if (importConfiguration.getItemId() == null) {
             importConfiguration.setItemId(UUID.randomUUID().toString());
         }
+        persistenceService.save(importConfiguration);
         if (updateRunningRoute) {
             camelConfigsToRefresh.put(importConfiguration.getItemId(), RouterConstants.CONFIG_CAMEL_REFRESH.UPDATED);
         }
-        persistenceService.save(importConfiguration);
         return persistenceService.load(importConfiguration.getItemId(), ImportConfiguration.class);
     }
 
