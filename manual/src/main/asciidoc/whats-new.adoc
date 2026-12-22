@@ -15,7 +15,7 @@
 
 Apache Unomi 3.1 changes the profile of a public context request, and the configuration of GraphQL subscriptions, of the scripting allow list and of the `matchesRegex` operator.
 Read this section before you upgrade from Apache Unomi 3.0.
-If you upgrade from Apache Unomi 3.1.0 or 3.1.1, read the section "Profile of a public context request" before you upgrade to 3.1.2.
+If you upgrade from Apache Unomi 3.1.0 or 3.1.1, read the sections "Profile of a public context request" and "Repair of the event and session indices" before you upgrade to 3.1.2.
 
 ==== Profile of a public context request
 
@@ -45,6 +45,25 @@ Check each integration before you upgrade:
 
 The default value of `org.apache.unomi.profile.cookie.httpOnly` stays `false` in Apache Unomi 3.1.
 <<_how_profile_tracking_works,How profile tracking works>> describes the rules in detail.
+
+==== Repair of the event and session indices
+
+Apache Unomi 3.1.2 has a `unomi:migrate` step.
+The step repairs the event and session indices that a rollover created without the Unomi mapping (https://issues.apache.org/jira/browse/UNOMI-1095[UNOMI-1095]).
+An installation can have such indices when it was migrated from a version before 2.2.0.
+
+. Make a snapshot of the Elasticsearch data.
+. Check that Elasticsearch has free disk space for a copy of the largest event or session index.
+. Stop Unomi, and replace the installation with 3.1.2.
+. Start Karaf without Unomi, and run `unomi:migrate` with the version that you leave, for example `unomi:migrate 3.1.1`.
+. Start Unomi.
+
+The step reindexes an index that does not have the Unomi mapping, and it leaves a correct index as it is.
+If the step stops before the end, run the same command again.
+Do not delete an index whose name ends with `-cloned`: the next run copies the missing documents from it, and then deletes it.
+
+Without the migration, new events and sessions go to a correct index after the start of Unomi 3.1.2.
+The old indices keep the wrong mapping, and some queries do not find their documents.
 
 ==== GraphQL subscription credentials
 

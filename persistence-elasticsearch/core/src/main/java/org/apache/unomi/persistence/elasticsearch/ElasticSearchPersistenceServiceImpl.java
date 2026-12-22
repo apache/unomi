@@ -40,6 +40,7 @@ import co.elastic.clients.elasticsearch.indices.*;
 import co.elastic.clients.elasticsearch.indices.Alias;
 import co.elastic.clients.elasticsearch.indices.DeleteIndexRequest;
 import co.elastic.clients.elasticsearch.indices.DeleteIndexTemplateRequest;
+import co.elastic.clients.elasticsearch.indices.ExistsIndexTemplateRequest;
 import co.elastic.clients.elasticsearch.indices.ExistsRequest;
 import co.elastic.clients.elasticsearch.indices.RefreshRequest;
 import co.elastic.clients.elasticsearch.indices.get_alias.IndexAliases;
@@ -92,6 +93,8 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
@@ -1386,6 +1389,13 @@ public class ElasticSearchPersistenceServiceImpl implements PersistenceService, 
                     } else {
                         internalCreateIndex(index, mappings.get(itemType));
                     }
+                } else if (isItemTypeRollingOver(itemType)) {
+                    if (!rolloverTemplateExists(itemType)) {
+                        // The migration creates the first rollover index without this template, and the indices
+                        // that a rollover creates later take their mappings and their settings from it.
+                        internalCreateRolloverTemplate(itemType);
+                    }
+                    rollOverUnmanagedWriteIndex(itemType);
                 }
                 return !indexExists.value();
             }
@@ -1421,10 +1431,95 @@ public class ElasticSearchPersistenceServiceImpl implements PersistenceService, 
         IndexSettings indexSettings = buildIndexSettings(rolloverAlias, analysis);
         IndexTemplateMapping templateMapping = buildTemplateMapping(itemName, indexSettings);
 
-        PutIndexTemplateRequest request = PutIndexTemplateRequest.of(builder -> builder.name(rolloverAlias + "-rollover-template")
-                .indexPatterns(Collections.singletonList(getRolloverIndexForQuery(itemName))).template(templateMapping).priority(1L));
+        // Elasticsearch applies only the matching template with the highest priority, so stay above generic templates.
+        PutIndexTemplateRequest request = PutIndexTemplateRequest.of(builder -> builder.name(buildRolloverTemplateName(itemName))
+                .indexPatterns(Collections.singletonList(getRolloverIndexForQuery(itemName))).template(templateMapping).priority(100L));
 
         esClient.indices().putIndexTemplate(request);
+    }
+
+    private boolean rolloverTemplateExists(String itemName) throws IOException {
+        return esClient.indices().existsIndexTemplate(
+                ExistsIndexTemplateRequest.of(builder -> builder.name(buildRolloverTemplateName(itemName)))).value();
+    }
+
+    /**
+     * Rolls the alias of an item type over once when its write index has no {@code index.lifecycle.rollover_alias}.
+     * Such an index was created by a rollover while the rollover template was missing: the lifecycle policy never
+     * rolls it over, so it grows without limit. The new index takes its mappings and its settings from the template.
+     * The rollover names its target index, so that two nodes that start at the same time cannot roll over twice.
+     */
+    private void rollOverUnmanagedWriteIndex(String itemName) throws IOException {
+        String rolloverAlias = buildRolloverAlias(itemName);
+        String writeIndex = getWriteIndex(rolloverAlias);
+        if (writeIndex == null) {
+            return;
+        }
+        if (hasRolloverAliasSetting(writeIndex)) {
+            return;
+        }
+
+        String newIndex = buildNextRolloverIndexName(writeIndex);
+        LOGGER.warn("The write index {} of the alias {} has no rollover alias setting, rolling the alias over to {}",
+                writeIndex, rolloverAlias, newIndex);
+        try {
+            RolloverResponse response = esClient.indices().rollover(RolloverRequest.of(builder -> {
+                builder.alias(rolloverAlias);
+                if (newIndex != null) {
+                    builder.newIndex(newIndex);
+                }
+                return builder;
+            }));
+            LOGGER.info("Alias {} rolled over from {} to {}", rolloverAlias, response.oldIndex(), response.newIndex());
+            if (!hasRolloverAliasSetting(response.newIndex())) {
+                LOGGER.warn("The new index {} has no rollover alias setting either, so the index template {} was not applied to it. "
+                        + "Check for an index template with a higher priority that matches this index: until this is fixed, "
+                        + "each start of Unomi rolls the alias {} over again", response.newIndex(), buildRolloverTemplateName(itemName),
+                        rolloverAlias);
+            }
+        } catch (ElasticsearchException e) {
+            if ("resource_already_exists_exception".equals(e.error().type())) {
+                LOGGER.info("Index {} already exists, another node rolled the alias {} over", newIndex, rolloverAlias);
+                return;
+            }
+            throw e;
+        }
+    }
+
+    private boolean hasRolloverAliasSetting(String index) throws IOException {
+        var indexSettings = esClient.indices().getSettings(GetIndicesSettingsRequest.of(builder -> builder.index(index))).get(index);
+        var lifecycle = indexSettings == null || indexSettings.settings() == null || indexSettings.settings().index() == null
+                ? null : indexSettings.settings().index().lifecycle();
+        return lifecycle != null && lifecycle.rolloverAlias() != null;
+    }
+
+    private String getWriteIndex(String alias) throws IOException {
+        Map<String, IndexAliases> indices = esClient.indices().getAlias(builder -> builder.name(alias)).aliases();
+        if (indices.size() == 1) {
+            return indices.keySet().iterator().next();
+        }
+        return indices.entrySet().stream()
+                .filter(entry -> {
+                    AliasDefinition definition = entry.getValue().aliases().get(alias);
+                    return definition != null && Boolean.TRUE.equals(definition.isWriteIndex());
+                })
+                .map(Map.Entry::getKey).findFirst().orElse(null);
+    }
+
+    /**
+     * Gives the name that Elasticsearch gives the next index of a rollover: the number at the end of the name plus one,
+     * on six digits. Returns null when the name does not end with a number.
+     */
+    static String buildNextRolloverIndexName(String indexName) {
+        Matcher matcher = Pattern.compile("^(.*-)(\\d+)$").matcher(indexName);
+        if (!matcher.matches()) {
+            return null;
+        }
+        return matcher.group(1) + String.format("%06d", Long.parseLong(matcher.group(2)) + 1);
+    }
+
+    private String buildRolloverTemplateName(String itemName) {
+        return buildRolloverAlias(itemName) + "-rollover-template";
     }
 
     private String buildRolloverAlias(String itemName) {
