@@ -400,7 +400,36 @@ public class Migrate16xToCurrentVersionIT extends BaseIT {
         Assert.assertEquals("After the repair, a term query on the scope must find the event of " + brokenIndex,
                 1, countScope(client, brokenIndex, "site-e"));
 
+        checkRepairResumedAfterInterruption(client, alias, brokenIndex, false);
+        checkRepairResumedAfterInterruption(client, alias, brokenIndex, true);
+
         HttpUtils.executeDeleteRequest(client, ES_URL + "/" + brokenIndex + "/_doc/" + REPAIR_EVENT_ID + "?refresh=true", null);
+    }
+
+    /**
+     * A repair can stop after it deleted the original index, or after it created the new index and before the end of
+     * the copy. The documents are then only in the clone. The next run must copy them, and keep the write index.
+     */
+    private void checkRepairResumedAfterInterruption(CloseableHttpClient client, String alias, String index, boolean indexDeleted) throws IOException {
+        String indexUrl = ES_URL + "/" + index;
+        String clone = index + "-cloned";
+        HttpUtils.executePutRequest(client, indexUrl + "/_mapping", "{\"_meta\":{\"unomiRolloverRepair\":{\"writeIndex\":true}}}", null);
+        HttpUtils.executePutRequest(client, indexUrl + "/_settings", "{\"index.blocks.write\":true}", null);
+        HttpUtils.executePostRequest(client, indexUrl + "/_clone/" + clone, "{}", null);
+        if (indexDeleted) {
+            HttpUtils.executeDeleteRequest(client, indexUrl, null);
+        } else {
+            HttpUtils.executePutRequest(client, indexUrl + "/_settings", "{\"index.blocks.write\":null}", null);
+            HttpUtils.executeDeleteRequest(client, indexUrl + "/_doc/" + REPAIR_EVENT_ID + "?refresh=true", null);
+        }
+
+        System.out.println(executeCommand(REPAIR_MIGRATION_COMMAND, 900000L, true));
+
+        Assert.assertEquals("The resumed repair must copy the event of " + clone, 1, countScope(client, index, "site-e"));
+        Assert.assertFalse("The resumed repair must delete " + clone, MigrationUtils.indexExists(client, ES_URL, clone));
+        Assert.assertEquals("The resumed repair must keep the write index of " + alias, index, getWriteIndex(client, alias));
+        Assert.assertTrue("The index " + index + " must have the rollover alias " + alias,
+                HttpUtils.executeGetRequest(client, indexUrl + "/_settings", null).contains("\"rollover_alias\":\"" + alias + "\""));
     }
 
     /**

@@ -27,7 +27,13 @@ import org.json.JSONObject
  * - an index with the mapping of Unomi and its lifecycle settings is left as it is;
  * - an index with the mapping of Unomi but without lifecycle settings only gets these settings;
  * - an index without the mapping of Unomi is reindexed into an index with that mapping, under the same name.
+ *
+ * Before the reindex, the step writes a marker in the "_meta" of the mapping of the index. The clone that the reindex
+ * makes has the same marker, so a later run recognizes the clone of an interrupted repair, even without the history file.
  */
+
+final String REPAIR_MARKER = "unomiRolloverRepair"
+final String CLONE_SUFFIX = "-cloned"
 
 MigrationContext context = migrationContext
 String esAddress = context.getConfigString("esAddress")
@@ -35,13 +41,55 @@ String indexPrefix = context.getConfigString("indexPrefix")
 String rolloverPolicyName = indexPrefix + "-unomi-rollover-policy"
 def httpClient = context.getHttpClient()
 
+def getIndexMapping = { String index ->
+    new JSONObject(HttpUtils.executeGetRequest(httpClient, esAddress + "/" + index + "/_mapping", null))
+            .getJSONObject(index).getJSONObject("mappings")
+}
+
 ["event", "session"].each { itemType ->
     String rolloverAlias = indexPrefix + "-" + itemType
+    String expectedMapping = MigrationUtils.extractMappingFromBundles(bundleContext, itemType + ".json")
+
+    // The policy must not roll the index over during the reindex, so the lifecycle settings are added after it.
+    def buildIndexRequest = { boolean writeIndex ->
+        String baseRequest = MigrationUtils.resourceAsString(bundleContext, "requestBody/2.2.0/base_index_withRollover_request.json")
+        JSONObject request = new JSONObject(MigrationUtils.buildIndexCreationRequestWithRollover(baseRequest, expectedMapping, context, rolloverPolicyName, rolloverAlias))
+        JSONObject settings = request.getJSONObject("settings").getJSONObject("index")
+        settings.remove("lifecycle.name")
+        settings.remove("lifecycle.rollover_alias")
+        request.getJSONObject("aliases").getJSONObject(rolloverAlias).put("is_write_index", writeIndex)
+        return request.toString()
+    }
+
+    // Finish the repairs that a previous run started: the clone has all the documents, the index can miss some of them.
+    MigrationUtils.getIndexesPrefixedBy(httpClient, esAddress, rolloverAlias + "-").findAll { it.endsWith(CLONE_SUFFIX) }.sort().each { clone ->
+        JSONObject meta = getIndexMapping(clone).optJSONObject("_meta")
+        JSONObject marker = meta == null ? null : meta.optJSONObject(REPAIR_MARKER)
+        if (marker == null) {
+            return
+        }
+        String index = clone.substring(0, clone.length() - CLONE_SUFFIX.length())
+        if (!MigrationUtils.indexExists(httpClient, esAddress, index)) {
+            HttpUtils.executePutRequest(httpClient, esAddress + "/" + index, buildIndexRequest(marker.getBoolean("writeIndex")), null)
+        } else if (!MigrationUtils.findMappingDifferences(getIndexMapping(index).toString(), expectedMapping).isEmpty()) {
+            // The previous run stopped before it deleted the original index, which still has all its documents.
+            return
+        }
+        context.printMessage("Index " + index + " has an unfinished repair, copying the missing documents from " + clone)
+        JSONObject reindexRequest = new JSONObject()
+                .put("conflicts", "proceed")
+                .put("source", new JSONObject().put("index", clone).put("size", 5000))
+                .put("dest", new JSONObject().put("index", index).put("op_type", "create"))
+        JSONObject task = new JSONObject(HttpUtils.executePostRequest(httpClient, esAddress + "/_reindex?wait_for_completion=false", reindexRequest.toString(), null))
+        MigrationUtils.waitForTaskToFinish(httpClient, esAddress, task.getString("task"), context)
+        HttpUtils.executePostRequest(httpClient, esAddress + "/" + index + "/_refresh", null, null)
+        MigrationUtils.deleteIndex(httpClient, esAddress, clone)
+    }
+
     if (!MigrationUtils.indexExists(httpClient, esAddress, rolloverAlias)) {
         context.printMessage("No alias " + rolloverAlias + ", nothing to check")
         return
     }
-    String expectedMapping = MigrationUtils.extractMappingFromBundles(bundleContext, itemType + ".json")
     JSONObject aliasResponse = new JSONObject(HttpUtils.executeGetRequest(httpClient, esAddress + "/_alias/" + rolloverAlias, null))
     List<String> indices = new ArrayList<>(aliasResponse.keySet())
     Collections.sort(indices)
@@ -50,9 +98,7 @@ def httpClient = context.getHttpClient()
         JSONObject aliasDefinition = aliasResponse.getJSONObject(index).getJSONObject("aliases").getJSONObject(rolloverAlias)
         boolean writeIndex = indices.size() == 1 || aliasDefinition.optBoolean("is_write_index", false)
 
-        String indexMapping = new JSONObject(HttpUtils.executeGetRequest(httpClient, esAddress + "/" + index + "/_mapping", null))
-                .getJSONObject(index).getJSONObject("mappings").toString()
-        List<String> differences = MigrationUtils.findMappingDifferences(indexMapping, expectedMapping)
+        List<String> differences = MigrationUtils.findMappingDifferences(getIndexMapping(index).toString(), expectedMapping)
         JSONObject indexSettings = new JSONObject(HttpUtils.executeGetRequest(httpClient, esAddress + "/" + index + "/_settings", null))
                 .getJSONObject(index).getJSONObject("settings").getJSONObject("index")
         JSONObject lifecycle = indexSettings.optJSONObject("lifecycle")
@@ -65,27 +111,19 @@ def httpClient = context.getHttpClient()
 
         if (!differences.isEmpty()) {
             context.printMessage("Index " + index + " does not have the mapping of Unomi: " + differences.join(", "))
-            String baseRequest = MigrationUtils.resourceAsString(bundleContext, "requestBody/2.2.0/base_index_withRollover_request.json")
-            String newIndexSettings = MigrationUtils.buildIndexCreationRequestWithRollover(baseRequest, expectedMapping, context, rolloverPolicyName, rolloverAlias)
-            MigrationUtils.reIndex(httpClient, bundleContext, esAddress, index, newIndexSettings, null, context, "3.1.2-repair-rollover-index-" + index)
-            if (writeIndex) {
-                context.performMigrationStep("3.1.2-restore-write-index-" + index, () -> {
-                    String configureAliasBody = MigrationUtils.resourceAsString(bundleContext, "requestBody/2.2.0/configure_alias_body.json")
-                    MigrationUtils.configureAlias(httpClient, esAddress, rolloverAlias, index, Collections.emptySet(), configureAliasBody, context)
-                })
-            }
+            JSONObject marker = new JSONObject().put("_meta", new JSONObject().put(REPAIR_MARKER, new JSONObject().put("writeIndex", writeIndex)))
+            HttpUtils.executePutRequest(httpClient, esAddress + "/" + index + "/_mapping", marker.toString(), null)
+            MigrationUtils.reIndex(httpClient, bundleContext, esAddress, index, buildIndexRequest(writeIndex), null, context, "3.1.2-repair-rollover-index-" + index)
         }
 
         // An index that is no longer the write index is marked as complete, so that the policy does not try to roll it over.
-        context.performMigrationStep("3.1.2-attach-rollover-policy-" + index, () -> {
-            JSONObject settings = new JSONObject()
-                    .put("index.lifecycle.name", rolloverPolicyName)
-                    .put("index.lifecycle.rollover_alias", rolloverAlias)
-            if (!writeIndex) {
-                settings.put("index.lifecycle.indexing_complete", true)
-            }
-            HttpUtils.executePutRequest(httpClient, esAddress + "/" + index + "/_settings", settings.toString(), null)
-            context.printMessage("Index " + index + " is attached to the policy " + rolloverPolicyName)
-        })
+        JSONObject settings = new JSONObject()
+                .put("index.lifecycle.name", rolloverPolicyName)
+                .put("index.lifecycle.rollover_alias", rolloverAlias)
+        if (!writeIndex) {
+            settings.put("index.lifecycle.indexing_complete", true)
+        }
+        HttpUtils.executePutRequest(httpClient, esAddress + "/" + index + "/_settings", settings.toString(), null)
+        context.printMessage("Index " + index + " is attached to the policy " + rolloverPolicyName)
     }
 }
