@@ -1642,11 +1642,7 @@ public class ElasticSearchPersistenceServiceImpl implements PersistenceService, 
         if (writeIndex == null) {
             return;
         }
-        var indexSettings = esClient.indices().getSettings(GetIndicesSettingsRequest.of(builder -> builder.index(writeIndex)))
-                .get(writeIndex);
-        var lifecycle = indexSettings == null || indexSettings.settings() == null || indexSettings.settings().index() == null
-                ? null : indexSettings.settings().index().lifecycle();
-        if (lifecycle != null && lifecycle.rolloverAlias() != null) {
+        if (hasRolloverAliasSetting(writeIndex)) {
             return;
         }
 
@@ -1662,6 +1658,12 @@ public class ElasticSearchPersistenceServiceImpl implements PersistenceService, 
                 return builder;
             }));
             LOGGER.info("Alias {} rolled over from {} to {}", rolloverAlias, response.oldIndex(), response.newIndex());
+            if (!hasRolloverAliasSetting(response.newIndex())) {
+                LOGGER.warn("The new index {} has no rollover alias setting either, so the index template {} was not applied to it. "
+                        + "Check for an index template with a higher priority that matches this index: until this is fixed, "
+                        + "each start of Unomi rolls the alias {} over again", response.newIndex(), buildRolloverTemplateName(itemName),
+                        rolloverAlias);
+            }
         } catch (ElasticsearchException e) {
             if ("resource_already_exists_exception".equals(e.error().type())) {
                 LOGGER.info("Index {} already exists, another node rolled the alias {} over", newIndex, rolloverAlias);
@@ -1669,6 +1671,13 @@ public class ElasticSearchPersistenceServiceImpl implements PersistenceService, 
             }
             throw e;
         }
+    }
+
+    private boolean hasRolloverAliasSetting(String index) throws IOException {
+        var indexSettings = esClient.indices().getSettings(GetIndicesSettingsRequest.of(builder -> builder.index(index))).get(index);
+        var lifecycle = indexSettings == null || indexSettings.settings() == null || indexSettings.settings().index() == null
+                ? null : indexSettings.settings().index().lifecycle();
+        return lifecycle != null && lifecycle.rolloverAlias() != null;
     }
 
     private String getWriteIndex(String alias) throws IOException {

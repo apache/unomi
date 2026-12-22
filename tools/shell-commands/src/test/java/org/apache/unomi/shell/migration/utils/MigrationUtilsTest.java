@@ -16,6 +16,13 @@
  */
 package org.apache.unomi.shell.migration.utils;
 
+import org.apache.http.HttpStatus;
+import org.apache.http.HttpVersion;
+import org.apache.http.client.methods.CloseableHttpResponse;
+import org.apache.http.client.methods.HttpUriRequest;
+import org.apache.http.entity.StringEntity;
+import org.apache.http.impl.client.CloseableHttpClient;
+import org.apache.http.message.BasicStatusLine;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Before;
@@ -440,5 +447,35 @@ public class MigrationUtilsTest {
 
         assertEquals(Arrays.asList("dynamic_templates: missing", "flattenedProperties: object instead of flattened",
                 "source.itemId: text instead of keyword"), MigrationUtils.findMappingDifferences(indexMapping, UNOMI_EVENT_MAPPING));
+    }
+
+    @Test
+    public void testWaitForTaskFailsWhenDocumentsAreRefused() throws Exception {
+        CloseableHttpClient httpClient = mockTaskResponse("{\"completed\":true,\"task\":{\"status\":{\"total\":2,\"created\":1}},"
+                + "\"response\":{\"failures\":[{\"id\":\"event-1\",\"cause\":{\"type\":\"document_parsing_exception\"}}]}}");
+
+        IOException exception = assertThrows(IOException.class,
+                () -> MigrationUtils.waitForTaskToFinish(httpClient, "http://localhost", "node:1", null, "Reindex"));
+
+        assertTrue(exception.getMessage(), exception.getMessage().contains("1 failures"));
+    }
+
+    @Test
+    public void testWaitForTaskEndsWithoutFailures() throws Exception {
+        CloseableHttpClient httpClient = mockTaskResponse("{\"completed\":true,\"task\":{\"status\":{\"total\":1,\"created\":1}},"
+                + "\"response\":{\"failures\":[]}}");
+
+        MigrationUtils.waitForTaskToFinish(httpClient, "http://localhost", "node:1", null, "Reindex");
+
+        verify(httpClient).execute(any(HttpUriRequest.class));
+    }
+
+    private static CloseableHttpClient mockTaskResponse(String body) throws IOException {
+        CloseableHttpResponse response = mock(CloseableHttpResponse.class);
+        when(response.getStatusLine()).thenReturn(new BasicStatusLine(HttpVersion.HTTP_1_1, HttpStatus.SC_OK, "OK"));
+        when(response.getEntity()).thenReturn(new StringEntity(body, StandardCharsets.UTF_8));
+        CloseableHttpClient httpClient = mock(CloseableHttpClient.class);
+        when(httpClient.execute(any(HttpUriRequest.class))).thenReturn(response);
+        return httpClient;
     }
 }

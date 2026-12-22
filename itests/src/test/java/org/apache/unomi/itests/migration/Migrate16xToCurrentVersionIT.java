@@ -107,7 +107,7 @@ public class Migrate16xToCurrentVersionIT extends BaseIT {
     // Migration command
     private static final String MIGRATION_COMMAND = "unomi:migrate 1.6.0 true";
     private static final long MIGRATION_TIMEOUT = 900000L;
-    private static final String REPAIR_MIGRATION_COMMAND = "unomi:migrate 3.1.1 true";
+    private static final String REPAIR_MIGRATION_COMMAND = "unomi:migrate 4.0.1 true";
     private static final String REPAIR_EVENT_ID = "unomi-1095-repaired-event";
 
     private static String unmanagedEventWriteIndex;
@@ -542,7 +542,7 @@ public class Migrate16xToCurrentVersionIT extends BaseIT {
 
     /**
      * A rollover without the rollover template creates an index with the default mapping of the search engine and
-     * without lifecycle settings. The 3.1.2 migration step must reindex that index with the mapping of Unomi, attach
+     * without lifecycle settings. The 4.0.2 migration step must reindex that index with the mapping of Unomi, attach
      * it to the rollover policy and keep it as the write index of the alias.
      */
     private void checkRepairOfRolloverIndex(CloseableHttpClient client) throws Exception {
@@ -568,7 +568,36 @@ public class Migrate16xToCurrentVersionIT extends BaseIT {
         Assert.assertEquals("After the repair, a term query on the scope must find the event of " + brokenIndex,
                 1, countScope(client, brokenIndex, "site-e"));
 
+        checkRepairResumedAfterInterruption(client, alias, brokenIndex, false);
+        checkRepairResumedAfterInterruption(client, alias, brokenIndex, true);
+
         HttpUtils.executeDeleteRequest(client, getEsBaseUrl() + "/" + brokenIndex + "/_doc/" + REPAIR_EVENT_ID + "?refresh=true", null);
+    }
+
+    /**
+     * A repair can stop after it deleted the original index, or after it created the new index and before the end of
+     * the copy. The documents are then only in the clone. The next run must copy them, and keep the write index.
+     */
+    private void checkRepairResumedAfterInterruption(CloseableHttpClient client, String alias, String index, boolean indexDeleted) throws Exception {
+        String indexUrl = getEsBaseUrl() + "/" + index;
+        String clone = index + "-cloned";
+        HttpUtils.executePutRequest(client, indexUrl + "/_mapping", "{\"_meta\":{\"unomiRolloverRepair\":{\"writeIndex\":true}}}", null);
+        HttpUtils.executePutRequest(client, indexUrl + "/_settings", "{\"index.blocks.write\":true}", null);
+        HttpUtils.executePostRequest(client, indexUrl + "/_clone/" + clone, "{}", null);
+        if (indexDeleted) {
+            HttpUtils.executeDeleteRequest(client, indexUrl, null);
+        } else {
+            HttpUtils.executePutRequest(client, indexUrl + "/_settings", "{\"index.blocks.write\":null}", null);
+            HttpUtils.executeDeleteRequest(client, indexUrl + "/_doc/" + REPAIR_EVENT_ID + "?refresh=true", null);
+        }
+
+        System.out.println(executeCommand(REPAIR_MIGRATION_COMMAND, MIGRATION_TIMEOUT, false));
+
+        Assert.assertEquals("The resumed repair must copy the event of " + clone, 1, countScope(client, index, "site-e"));
+        Assert.assertFalse("The resumed repair must delete " + clone, MigrationUtils.indexExists(client, getEsBaseUrl(), clone));
+        Assert.assertEquals("The resumed repair must keep the write index of " + alias, index, getWriteIndex(client, alias));
+        Assert.assertTrue("The index " + index + " must have the rollover alias " + alias,
+                HttpUtils.executeGetRequest(client, indexUrl + "/_settings", null).contains("\"rollover_alias\":\"" + alias + "\""));
     }
 
     /**

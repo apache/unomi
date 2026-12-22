@@ -685,6 +685,7 @@ public class MigrationUtils {
                 } else {
                     LOGGER.info(completionMessage);
                 }
+                failOnDocumentFailures(status, taskDescription, taskId, migrationContext);
                 break;
             }
 
@@ -701,6 +702,27 @@ public class MigrationUtils {
                 throw new RuntimeException(e);
             }
         }
+    }
+
+    /**
+     * A task that completes can still list documents that the search engine refused. Without an exception, a reindex
+     * would continue and delete the clone, which has the only copy of these documents.
+     */
+    private static void failOnDocumentFailures(JSONObject status, String taskDescription, String taskId, MigrationContext migrationContext) throws IOException {
+        JSONObject response = status.optJSONObject("response");
+        JSONArray failures = response == null ? null : response.optJSONArray("failures");
+        if (failures == null || failures.isEmpty()) {
+            return;
+        }
+        for (int i = 0; i < failures.length(); i++) {
+            if (migrationContext != null) {
+                migrationContext.printMessage("Cause of failure: " + failures.get(i));
+            } else {
+                LOGGER.error("Cause of failure: {}", failures.get(i));
+            }
+        }
+        throw new IOException("Task completed with " + failures.length() + " failures for " + taskDescription + " (task ID: " + taskId
+                + "), check previous log for details");
     }
 
     // Constants for task status JSON field names
