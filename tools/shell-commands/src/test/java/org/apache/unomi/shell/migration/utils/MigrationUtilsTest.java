@@ -16,6 +16,13 @@
  */
 package org.apache.unomi.shell.migration.utils;
 
+import org.apache.http.HttpStatus;
+import org.apache.http.HttpVersion;
+import org.apache.http.client.methods.CloseableHttpResponse;
+import org.apache.http.client.methods.HttpUriRequest;
+import org.apache.http.entity.StringEntity;
+import org.apache.http.impl.client.CloseableHttpClient;
+import org.apache.http.message.BasicStatusLine;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Before;
@@ -408,5 +415,67 @@ public class MigrationUtilsTest {
         assertEquals(2, should.length());
         assertEquals("conditionType", should.getJSONObject(0).getJSONObject("term").getString("itemType.keyword"));
         assertEquals("conditiontype", should.getJSONObject(1).getJSONObject("term").getString("itemType"));
+    }
+
+    private static final String UNOMI_EVENT_MAPPING = "{\"dynamic_templates\":[{\"all\":{\"match\":\"*\",\"match_mapping_type\":\"string\","
+            + "\"mapping\":{\"type\":\"text\",\"analyzer\":\"folding\"}}}],"
+            + "\"properties\":{\"flattenedProperties\":{\"type\":\"flattened\"},\"timeStamp\":{\"type\":\"date\"},"
+            + "\"source\":{\"properties\":{\"itemId\":{\"type\":\"keyword\"}}}}}";
+
+    @Test
+    public void testFindMappingDifferencesAcceptsTheMappingOfUnomi() {
+        String indexMapping = "{\"dynamic_templates\":[{\"all\":{\"match\":\"*\",\"match_mapping_type\":\"string\","
+                + "\"mapping\":{\"type\":\"text\",\"analyzer\":\"folding\"}}}],"
+                + "\"properties\":{\"flattenedProperties\":{\"type\":\"flattened\"},\"timeStamp\":{\"type\":\"date\"},"
+                + "\"source\":{\"properties\":{\"itemId\":{\"type\":\"keyword\"}}},\"scope\":{\"type\":\"text\"}}}";
+
+        assertTrue(MigrationUtils.findMappingDifferences(indexMapping, UNOMI_EVENT_MAPPING).isEmpty());
+    }
+
+    @Test
+    public void testFindMappingDifferencesIgnoresAFieldThatTheIndexDoesNotMap() {
+        String indexMapping = "{\"dynamic_templates\":[{\"all\":{}}],\"properties\":{\"timeStamp\":{\"type\":\"date\"}}}";
+
+        assertTrue(MigrationUtils.findMappingDifferences(indexMapping, UNOMI_EVENT_MAPPING).isEmpty());
+    }
+
+    @Test
+    public void testFindMappingDifferencesReportsTheDefaultDynamicMapping() {
+        String indexMapping = "{\"properties\":{\"flattenedProperties\":{\"properties\":{\"pageInfo\":{\"type\":\"text\"}}},"
+                + "\"timeStamp\":{\"type\":\"date\"},"
+                + "\"source\":{\"properties\":{\"itemId\":{\"type\":\"text\"}}}}}";
+
+        assertEquals(Arrays.asList("dynamic_templates: missing", "flattenedProperties: object instead of flattened",
+                "source.itemId: text instead of keyword"), MigrationUtils.findMappingDifferences(indexMapping, UNOMI_EVENT_MAPPING));
+    }
+
+    @Test
+    public void testWaitForTaskFailsWhenDocumentsAreRefused() throws Exception {
+        CloseableHttpClient httpClient = mockTaskResponse("{\"completed\":true,\"task\":{\"status\":{\"total\":2,\"created\":1}},"
+                + "\"response\":{\"failures\":[{\"id\":\"event-1\",\"cause\":{\"type\":\"document_parsing_exception\"}}]}}");
+
+        IOException exception = assertThrows(IOException.class,
+                () -> MigrationUtils.waitForTaskToFinish(httpClient, "http://localhost", "node:1", null, "Reindex"));
+
+        assertTrue(exception.getMessage(), exception.getMessage().contains("1 failures"));
+    }
+
+    @Test
+    public void testWaitForTaskEndsWithoutFailures() throws Exception {
+        CloseableHttpClient httpClient = mockTaskResponse("{\"completed\":true,\"task\":{\"status\":{\"total\":1,\"created\":1}},"
+                + "\"response\":{\"failures\":[]}}");
+
+        MigrationUtils.waitForTaskToFinish(httpClient, "http://localhost", "node:1", null, "Reindex");
+
+        verify(httpClient).execute(any(HttpUriRequest.class));
+    }
+
+    private static CloseableHttpClient mockTaskResponse(String body) throws IOException {
+        CloseableHttpResponse response = mock(CloseableHttpResponse.class);
+        when(response.getStatusLine()).thenReturn(new BasicStatusLine(HttpVersion.HTTP_1_1, HttpStatus.SC_OK, "OK"));
+        when(response.getEntity()).thenReturn(new StringEntity(body, StandardCharsets.UTF_8));
+        CloseableHttpClient httpClient = mock(CloseableHttpClient.class);
+        when(httpClient.execute(any(HttpUriRequest.class))).thenReturn(response);
+        return httpClient;
     }
 }

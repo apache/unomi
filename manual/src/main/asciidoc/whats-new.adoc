@@ -11,6 +11,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
+[#_whats_new_4_0_2]
+=== What's new in Apache Unomi 4.0.2
+
+Unomi creates the missing rollover template of the event and session indices when it starts. A new `unomi:migrate` step repairs the indices that a rollover created without that template (https://issues.apache.org/jira/browse/UNOMI-1095[UNOMI-1095]). The procedure is in <<_upgrade_from_4_0_1_to_4_0_2,Upgrading to 4.0.2>>.
+
 [#_whats_new_4_0_1]
 === What's new in Apache Unomi 4.0.1
 

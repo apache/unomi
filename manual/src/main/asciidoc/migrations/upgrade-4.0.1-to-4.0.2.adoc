@@ -1,0 +1,43 @@
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+
+[#_upgrade_from_4_0_1_to_4_0_2]
+=== From version 4.0.0 or 4.0.1 to 4.0.2
+
+Unomi 4.0.2 has a `unomi:migrate` step for Elasticsearch. The step repairs the event and session indices that a rollover created without the Unomi mapping (https://issues.apache.org/jira/browse/UNOMI-1095[UNOMI-1095]).
+
+An installation can have such indices when it was migrated from a version before 2.2.0. An OpenSearch installation has nothing to repair, and the step ends without a change.
+
+==== Run the migration
+
+. Make a snapshot of the Elasticsearch data.
+. Check the free disk space. The step copies one index at a time, so it needs free space for a copy of the largest event or session index.
+. Stop Unomi, and replace the installation with 4.0.2.
+. Start Karaf without Unomi, and run the migration from the version that you leave:
++
+[source]
+----
+unomi:migrate 4.0.1
+----
+. Start Unomi.
+
+The step reads the mapping of each index. It reindexes an index that does not have the Unomi mapping, and it leaves a correct index as it is. The reindex of a large index takes time.
+
+If the step stops before the end, run the same command again. The documents that are not copied yet are in an index whose name ends with `-cloned`. Do not delete that index: the next run copies the missing documents from it, and then deletes it.
+
+==== Without the migration
+
+When Unomi 4.0.2 starts, it rolls an alias over if its write index has no lifecycle settings. New events and sessions then go to a correct index. The old indices keep the wrong mapping until the migration runs, and some queries do not find their documents.
+
+Read the log for a warning that says that a new index has no rollover alias setting. The warning means that another index template with a higher priority hides the Unomi template. Change the priority or the pattern of that template.
