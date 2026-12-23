@@ -669,5 +669,9 @@ public class GroovyActionsServiceImpl extends AbstractMultiTypeCachingService im
         return scriptMetadataMap.get(actionName);
     }
 
+    @Override
+    public Collection<ScriptMetadata> getAllScriptMetadata() {
+        return new ArrayList<>(getScriptMetadataMap().values());
+    }
 
 }

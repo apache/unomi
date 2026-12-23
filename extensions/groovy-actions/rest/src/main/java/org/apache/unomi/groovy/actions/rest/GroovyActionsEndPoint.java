@@ -22,6 +22,7 @@ import org.apache.cxf.jaxrs.ext.multipart.Attachment;
 import org.apache.cxf.jaxrs.ext.multipart.Multipart;
 import org.apache.cxf.rs.security.cors.CrossOriginResourceSharing;
 import org.apache.unomi.api.security.UnomiRoles;
+import org.apache.unomi.groovy.actions.ScriptMetadata;
 import org.apache.unomi.groovy.actions.services.GroovyActionsService;
 import org.apache.unomi.rest.security.RequiresRole;
 import org.osgi.service.component.annotations.Component;
@@ -33,6 +34,10 @@ import javax.ws.rs.*;
 import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 @Produces(MediaType.APPLICATION_JSON + ";charset=UTF-8")
 @CrossOriginResourceSharing(allowAllOrigins = true, allowCredentials = false)
@@ -52,6 +57,39 @@ public class GroovyActionsEndPoint {
 
     public void setGroovyActionsService(GroovyActionsService groovyActionsService) {
         this.groovyActionsService = groovyActionsService;
+    }
+
+    /**
+     * Lists Groovy actions currently loaded for the active tenant.
+     * Restricted to system administrators (JAAS).
+     *
+     * @return action identifiers and names
+     */
+    @GET
+    @Path("/")
+    public List<Map<String, Object>> list() {
+        List<Map<String, Object>> actions = new ArrayList<>();
+        for (ScriptMetadata metadata : groovyActionsService.getAllScriptMetadata()) {
+            actions.add(toPayload(metadata, false));
+        }
+        return actions;
+    }
+
+    /**
+     * Returns one Groovy action, including its script source.
+     * Restricted to system administrators (JAAS).
+     *
+     * @param actionId the action identifier
+     * @return the action payload, or 404 when it is not loaded
+     */
+    @GET
+    @Path("/{actionId}")
+    public Response get(@PathParam("actionId") String actionId) {
+        ScriptMetadata metadata = groovyActionsService.getScriptMetadata(actionId);
+        if (metadata == null) {
+            return Response.status(Response.Status.NOT_FOUND).build();
+        }
+        return Response.ok(toPayload(metadata, true)).build();
     }
 
     /**
@@ -93,5 +131,15 @@ public class GroovyActionsEndPoint {
     @Path("/{actionId}")
     public void remove(@PathParam("actionId") String actionId) {
         groovyActionsService.remove(actionId);
+    }
+
+    private Map<String, Object> toPayload(ScriptMetadata metadata, boolean includeScript) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("id", metadata.getActionName());
+        payload.put("name", metadata.getActionName());
+        if (includeScript) {
+            payload.put("script", metadata.getScriptContent());
+        }
+        return payload;
     }
 }

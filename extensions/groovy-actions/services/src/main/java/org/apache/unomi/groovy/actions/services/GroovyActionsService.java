@@ -104,4 +104,11 @@ public interface GroovyActionsService {
      * @throws IllegalArgumentException if actionName is null
      */
     ScriptMetadata getScriptMetadata(String actionName);
+
+    /**
+     * Returns metadata for every Groovy action currently loaded for the active tenant.
+     *
+     * @return the loaded script metadata, never {@code null}
+     */
+    java.util.Collection<ScriptMetadata> getAllScriptMetadata();
 }
