@@ -184,17 +184,14 @@ public class KafkaInjector implements Runnable {
             return;
         }
 
-        Event event = null;
-
         for (ConsumerRecord<String, String> record : records) {
             String value = record.value();
             if (messageType.equalsIgnoreCase("text")) {
-                event = objectMapper.readValue(value, Event.class);
+                Event event = objectMapper.readValue(value, Event.class);
+                if (event != null) {
+                    eventService.send(event);
+                }
             }
-        }
-
-        if (event != null) {
-            eventService.send(event);
         }
     }
 
