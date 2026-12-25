@@ -29,6 +29,7 @@ import javax.ws.rs.*;
 import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * REST endpoint for managing scheduled tasks in the Apache Unomi system.
@@ -73,7 +74,7 @@ public class TaskEndpoint {
 
         if (status != null) {
             try {
-                ScheduledTask.TaskStatus taskStatus = ScheduledTask.TaskStatus.valueOf(status.toUpperCase());
+                ScheduledTask.TaskStatus taskStatus = ScheduledTask.TaskStatus.valueOf(status.toUpperCase(Locale.ROOT));
                 return schedulerService.getTasksByStatus(taskStatus, offset, limit, sortBy);
             } catch (IllegalArgumentException e) {
                 throw new WebApplicationException("Invalid status: " + status, Response.Status.BAD_REQUEST);
