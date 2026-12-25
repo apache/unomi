@@ -32,6 +32,7 @@ import org.apache.unomi.shell.dev.commands.CommandUtils;
 
 import java.io.PrintStream;
 import java.util.List;
+import java.util.Locale;
 
 @Command(scope = "unomi", name = "task-list", description = "Lists scheduled tasks")
 @Service
@@ -66,7 +67,7 @@ public class ListTasksCommand extends BaseSchedulerCommand {
         List<ScheduledTask> tasks;
         if (status != null) {
             try {
-                ScheduledTask.TaskStatus taskStatus = ScheduledTask.TaskStatus.valueOf(status.toUpperCase());
+                ScheduledTask.TaskStatus taskStatus = ScheduledTask.TaskStatus.valueOf(status.toUpperCase(Locale.ROOT));
                 // getTasksByStatus already includes both persistent and in-memory tasks
                 PartialList<ScheduledTask> filteredTasks = schedulerService.getTasksByStatus(taskStatus, 0, limit, null);
                 tasks = filteredTasks.getList();
