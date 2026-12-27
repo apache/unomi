@@ -51,6 +51,7 @@ import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -488,6 +489,24 @@ public class EventServiceImplTest {
 
         // Verify
         assertTrue(result, "Duplicate check should respect session scoping when requested");
+    }
+
+    @Test
+    public void testEventWithoutSessionWasNotRaisedInASession() {
+        Event event = createTestEvent();
+        event.setSessionId(null);
+        event.setSession(null);
+        TestItem target = new TestItem();
+        target.setItemId("targetId");
+        target.setItemType("targetType");
+        event.setTarget(target);
+        persistenceService.save(event);
+        // A search backend refuses a property condition without a value, so no query may be sent
+        PersistenceService persistenceSpy = spy(persistenceService);
+        eventService.setPersistenceService(persistenceSpy);
+
+        assertFalse(eventService.hasEventAlreadyBeenRaised(event, true), "An event without a session was raised in no session");
+        verify(persistenceSpy, never()).queryCount(any(Condition.class), anyString());
     }
 
     // ========= Profile Event Management Tests =========
